@@ -28,6 +28,8 @@ function llm.config()
 		vision = s:get_bool("llm.vision", false),
 		max_images = num("llm.max_images", 2),
 		script_max_nodes = num("llm.script_max_nodes", 262144),
+		hud = s:get_bool("llm.hud", true),
+		notify_sound = (s:get("llm.notify_sound") or ""):trim(),
 	}
 end
 

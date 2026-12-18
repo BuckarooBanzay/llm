@@ -189,8 +189,14 @@ local function refresh(name)
 	end
 end
 
-llm.on_session_update = function(name)
+llm.register_on_session_update(function(name)
 	refresh(name)
+end)
+
+-- whether the chat window is (probably) open for a player
+function llm.ui_is_open(name)
+	local st = state[name]
+	return st ~= nil and st.open == true
 end
 
 core.register_on_player_receive_fields(function(player, formname, fields)

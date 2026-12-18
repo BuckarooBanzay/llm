@@ -47,3 +47,9 @@ llm.vision (Model supports images) bool false
 
 # How many of the most recent render_view images are sent with each request (older ones are dropped)
 llm.max_images (Images per request) int 2 0 20
+
+# Show running chat sessions (step, last tool, elapsed time) in the HUD
+llm.hud (Show progress HUD) bool true
+
+# Sound played when a session finishes while the chat window is closed, e.g. default_dug_node (empty = none)
+llm.notify_sound (Finish notification sound) string

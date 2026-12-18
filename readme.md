@@ -6,6 +6,8 @@ Chat with an OpenAI-compatible LLM inside Luanti. The model can inspect and buil
 * Chat sessions are tabs (`+` creates a new one). Each tab shows the history, including tool calls and their results.
 * Sessions are stored per player and survive restarts.
 * Requires the `llm` privilege. Build tools respect area protection.
+* Running sessions are shown in the HUD (step, current tool, elapsed time), also with the window closed. When a session
+  finishes while the window is closed, the result is sent to the chat (and `llm.notify_sound` is played, if set).
 
 ## Setup
 
@@ -33,6 +35,8 @@ Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
 | `llm.script_max_nodes` | 262144 | Maximum nodes a single `build_script` may place |
 | `llm.vision` | false | The model accepts images: `render_view` returns PNGs (needs the `isogen` mod) |
 | `llm.max_images` | 2 | Number of most recent images sent with each request |
+| `llm.hud` | true | Show running sessions in the HUD |
+| `llm.notify_sound` | | Sound played when a session finishes while the window is closed, e.g. `default_dug_node` |
 | `llm.extra_headers` | | Extra headers, `Name: value` pairs separated by `;`. Placeholders: `{session}` (stable id of the chat tab), `{player}` |
 
 For `opencode.ai` endpoints the `x-opencode-session: {session}` header is sent automatically (unless `llm.extra_headers` sets it).

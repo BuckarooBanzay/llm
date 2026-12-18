@@ -7,11 +7,18 @@ llm.session = session
 
 local players = {} -- playername -> {sessions = {}, current = n, next_id = n}
 
--- called whenever a session changes; replaced by the ui
-function llm.on_session_update(playername, s) end
+-- callbacks run whenever a session changes: fn(playername, s, event)
+-- event is nil, or {finished = "done" | "error" | "stopped" | "limit"} when the agent loop ends
+local update_callbacks = {}
 
-local function notify(playername, s)
-	llm.on_session_update(playername, s)
+function llm.register_on_session_update(fn)
+	update_callbacks[#update_callbacks + 1] = fn
+end
+
+local function notify(playername, s, event)
+	for _, fn in ipairs(update_callbacks) do
+		fn(playername, s, event)
+	end
 end
 
 local function new_uid()
@@ -205,15 +212,61 @@ local function add(s, msg)
 	s.messages[#s.messages + 1] = msg
 end
 
-local function finish(playername, s, status)
+local function finish(playername, s, status, outcome)
 	s.busy = false
 	s.cancel = nil
+	s.tool = nil
 	s.status = status or ""
 	session.save(playername)
-	notify(playername, s)
+	notify(playername, s, {finished = outcome})
 end
 
-local function step(playername, s, iteration)
+local step
+
+-- runs the tool calls one per server step, so the status (formspec and HUD) reaches the client
+-- before each tool blocks the server, and a stop request is honoured between tools
+local function run_tools(playername, s, calls, i, iteration)
+	if s.closed then return end
+	if s.cancel then
+		-- tool calls without a result are sent as "not executed"
+		add(s, {role = "info", content = "stopped"})
+		return finish(playername, s, nil, "stopped")
+	end
+
+	local tc = calls[i]
+	if not tc then
+		s.tool = nil
+		session.save(playername)
+		if iteration >= llm.config().max_tool_iterations then
+			add(s, {role = "info", content = "tool iteration limit reached; send a message to continue"})
+			return finish(playername, s, nil, "limit")
+		end
+		return step(playername, s, iteration + 1)
+	end
+
+	local name = tc["function"].name
+	s.tool = name
+	s.status = "running " .. name .. "…"
+	notify(playername, s)
+
+	core.after(0, function()
+		if s.closed then return end
+		if s.cancel then
+			return run_tools(playername, s, calls, i, iteration)
+		end
+		local result, failed, image = llm.run_tool(playername, name, tc["function"].arguments)
+		-- images stay in memory only (not stored)
+		add(s, {role = "tool", tool_call_id = tc.id, name = name, content = result, failed = failed or nil,
+			image = image and core.encode_base64(image) or nil})
+		s.tool = nil
+		s.last_tool = name
+		s.last_tool_failed = failed and true or nil
+		core.after(0, run_tools, playername, s, calls, i + 1, iteration)
+	end)
+end
+
+function step(playername, s, iteration)
+	s.step = iteration
 	s.status = iteration > 1 and ("thinking (step " .. iteration .. ")…") or "thinking…"
 	notify(playername, s)
 
@@ -221,11 +274,11 @@ local function step(playername, s, iteration)
 		if s.closed then return end
 		if s.cancel then
 			add(s, {role = "info", content = "stopped"})
-			return finish(playername, s)
+			return finish(playername, s, nil, "stopped")
 		end
 		if not msg then
 			add(s, {role = "error", content = err})
-			return finish(playername, s, "error")
+			return finish(playername, s, "error", "error")
 		end
 
 		local content = type(msg.content) == "string" and msg.content or nil
@@ -237,24 +290,10 @@ local function step(playername, s, iteration)
 		add(s, {role = "assistant", content = content, tool_calls = calls, reasoning_content = reasoning})
 
 		if not calls then
-			return finish(playername, s)
+			return finish(playername, s, nil, "done")
 		end
 
-		for _, tc in ipairs(calls) do
-			local name = tc["function"].name
-			s.status = "running " .. name .. "…"
-			local result, failed, image = llm.run_tool(playername, name, tc["function"].arguments)
-			-- images stay in memory only (not stored)
-			add(s, {role = "tool", tool_call_id = tc.id, name = name, content = result, failed = failed or nil,
-				image = image and core.encode_base64(image) or nil})
-		end
-		session.save(playername)
-
-		if iteration >= llm.config().max_tool_iterations then
-			add(s, {role = "info", content = "tool iteration limit reached; send a message to continue"})
-			return finish(playername, s)
-		end
-		step(playername, s, iteration + 1)
+		run_tools(playername, s, calls, 1, iteration)
 	end, {session = s.uid, player = playername})
 end
 
@@ -279,6 +318,10 @@ function session.send(playername, s, text)
 	add(s, {role = "user", content = text})
 	s.busy = true
 	s.cancel = nil
+	s.started = core.get_us_time()
+	s.tool = nil
+	s.last_tool = nil
+	s.last_tool_failed = nil
 	session.save(playername)
 	step(playername, s, 1)
 	return true

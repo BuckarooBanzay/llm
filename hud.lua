@@ -1,0 +1,199 @@
+-- HUD status lines for running chat sessions, and a notification when one finishes
+local session = llm.session
+
+local UPDATE_INTERVAL = 0.5
+local DONE_TIME = 6      -- seconds a finished session stays in the HUD
+local LINE_HEIGHT = 20
+local MAX_TITLE = 24
+local MAX_REPLY = 120
+local SPINNER = {"|", "/", "-", "\\"}
+
+local COLOR_BUSY = 0xE6DB74
+local COLORS = {
+	done = 0xA6E22E,
+	error = 0xFF5555,
+	stopped = 0x9A9A9A,
+	limit = 0xFFA040,
+}
+local LABELS = {
+	done = "done",
+	error = "error",
+	stopped = "stopped",
+	limit = "tool limit reached",
+}
+
+-- playername -> {ids = {hud ids}, lines = {{text, color}}, done = {{s, text, color, expires}}}
+local players = {}
+local tick = 0
+
+local function shorten(s, max)
+	s = tostring(s or ""):gsub("%s+", " ")
+	if #s > max then
+		return s:sub(1, max) .. "…"
+	end
+	return s
+end
+
+local function elapsed(s)
+	local sec = s.started and math.floor((core.get_us_time() - s.started) / 1e6) or 0
+	if sec < 60 then
+		return sec .. "s"
+	end
+	return ("%dm%02ds"):format(math.floor(sec / 60), sec % 60)
+end
+
+local function busy_line(s, max_steps)
+	local parts = {"llm: " .. shorten(s.title, MAX_TITLE)}
+	if s.cancel then
+		parts[#parts + 1] = "stopping"
+	else
+		parts[#parts + 1] = ("step %d/%d"):format(s.step or 1, max_steps)
+	end
+	if s.tool then
+		parts[#parts + 1] = "running " .. s.tool
+	elseif s.last_tool then
+		parts[#parts + 1] = s.last_tool .. (s.last_tool_failed and " (failed)" or "")
+	end
+	parts[#parts + 1] = elapsed(s)
+	return SPINNER[tick % #SPINNER + 1] .. " " .. table.concat(parts, " · ")
+end
+
+local function get_entry(name)
+	local e = players[name]
+	if not e then
+		e = {ids = {}, lines = {}, done = {}}
+		players[name] = e
+	end
+	return e
+end
+
+-- brings the HUD elements of a player in line with the running and recently finished sessions
+local function render(name)
+	local e = players[name]
+	local player = core.get_player_by_name(name)
+	if not e or not player then
+		players[name] = nil
+		return
+	end
+	local cfg = llm.config()
+	local now = core.get_us_time()
+
+	local lines = {}
+	if cfg.hud then
+		for _, s in ipairs(session.get_pdata(name).sessions) do
+			if s.busy then
+				lines[#lines + 1] = {busy_line(s, cfg.max_tool_iterations), COLOR_BUSY}
+			end
+		end
+		for _, d in ipairs(e.done) do
+			if d.expires > now then
+				lines[#lines + 1] = {d.text, d.color}
+			end
+		end
+	end
+	for i = #e.done, 1, -1 do
+		if e.done[i].expires <= now then
+			table.remove(e.done, i)
+		end
+	end
+
+	for i, line in ipairs(lines) do
+		local old = e.lines[i]
+		if not e.ids[i] then
+			e.ids[i] = player:hud_add({
+				type = "text",
+				hud_elem_type = "text", -- before 5.9
+				position = {x = 1, y = 0.3},
+				offset = {x = -12, y = (i - 1) * LINE_HEIGHT},
+				alignment = {x = -1, y = 1},
+				scale = {x = 100, y = 100},
+				text = line[1],
+				number = line[2],
+				z_index = 100,
+			})
+		else
+			if old[1] ~= line[1] then
+				player:hud_change(e.ids[i], "text", line[1])
+			end
+			if old[2] ~= line[2] then
+				player:hud_change(e.ids[i], "number", line[2])
+			end
+		end
+	end
+	for i = #e.ids, #lines + 1, -1 do
+		player:hud_remove(e.ids[i])
+		e.ids[i] = nil
+	end
+	e.lines = lines
+
+	if #lines == 0 and #e.done == 0 then
+		players[name] = nil -- nothing to show: stop updating until the next session event
+	end
+end
+
+-- the text that ended the run: the last reply or error
+local function result_text(s, outcome)
+	for i = #s.messages, 1, -1 do
+		local m = s.messages[i]
+		if outcome == "error" and m.role == "error" then
+			return m.content
+		elseif outcome == "done" and m.role == "assistant" and m.content and m.content:trim() ~= "" then
+			return m.content:trim():match("^[^\n]*")
+		elseif m.role == "user" then
+			break
+		end
+	end
+end
+
+local function on_finished(name, s, outcome)
+	local e = get_entry(name)
+	local color = COLORS[outcome] or COLORS.done
+	local label = LABELS[outcome] or outcome
+	local text = ("llm: %s · %s · %s"):format(shorten(s.title, MAX_TITLE), label, elapsed(s))
+	for i = #e.done, 1, -1 do
+		if e.done[i].s == s then
+			table.remove(e.done, i)
+		end
+	end
+	e.done[#e.done + 1] = {s = s, text = text, color = color, expires = core.get_us_time() + DONE_TIME * 1e6}
+
+	-- the chat window shows the result itself
+	if llm.ui_is_open(name) or not core.get_player_by_name(name) then
+		return
+	end
+	local msg = "[llm] " .. shorten(s.title, MAX_TITLE) .. " " .. label
+	local reply = result_text(s, outcome)
+	if reply and reply ~= "" then
+		msg = msg .. ": " .. shorten(reply, MAX_REPLY)
+	end
+	core.chat_send_player(name, core.colorize(("#%06X"):format(color), msg) .. " (/llm to open)")
+	local sound = llm.config().notify_sound
+	if sound ~= "" then
+		core.sound_play(sound, {to_player = name, gain = 0.7}, true)
+	end
+end
+
+llm.register_on_session_update(function(name, s, event)
+	if event and event.finished then
+		on_finished(name, s, event.finished)
+	else
+		get_entry(name)
+	end
+	render(name)
+end)
+
+local timer = 0
+core.register_globalstep(function(dtime)
+	timer = timer + dtime
+	if timer < UPDATE_INTERVAL then return end
+	timer = 0
+	tick = tick + 1
+	for name in pairs(players) do
+		render(name)
+	end
+end)
+
+core.register_on_leaveplayer(function(player)
+	-- hud ids are gone after a reconnect; the next session event recreates the entry
+	players[player:get_player_name()] = nil
+end)
