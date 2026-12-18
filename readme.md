@@ -31,6 +31,8 @@ Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
 | `llm.max_history` | 100 | Maximum history messages sent per request |
 | `llm.script_timeout` | 5 | Time limit for `build_script` in seconds |
 | `llm.script_max_nodes` | 262144 | Maximum nodes a single `build_script` may place |
+| `llm.vision` | false | The model accepts images: `render_view` returns PNGs (needs the `isogen` mod) |
+| `llm.max_images` | 2 | Number of most recent images sent with each request |
 | `llm.extra_headers` | | Extra headers, `Name: value` pairs separated by `;`. Placeholders: `{session}` (stable id of the chat tab), `{player}` |
 
 For `opencode.ai` endpoints the `x-opencode-session: {session}` header is sent automatically (unless `llm.extra_headers` sets it).
@@ -48,6 +50,11 @@ Query: `get_player_info`, `get_pointed_node`, `get_worldedit_region` (if worlded
 Build: `set_node`, `set_nodes`, `fill_area`, `remove_area`, `replace_in_area`, `build_layers` (ASCII blueprint), `teleport_player`
 
 Shapes: `sphere`, `dome`, `cylinder`, `line`, `pyramid`, `walls`, `roof` (gable/hip/flat, uses stairs)
+
+View: `render_view` shows a box (max 64 per axis) from the top or a side as a character grid with legend, which works
+with every model. With `llm.vision = true` and the optional [isogen](https://content.minetest.net/packages/buckaroobanzay/isogen)
+mod it renders PNG images instead, including isometric views from each corner. Images go to the model as a user message
+after the tool results, only the most recent `llm.max_images` are sent, and they are not stored with the session.
 
 Orientation: `set_node`, `set_nodes`, `fill_area`, `line`, `build_layers` palette entries and `build_script` accept
 `facing` (north/south/east/west/up/down: the direction the node's front faces, as if placed by hand; a stair facing

@@ -3,6 +3,7 @@ max_line_length = 140
 
 globals = {
 	"llm",
+	"isogen",
 }
 
 read_globals = {

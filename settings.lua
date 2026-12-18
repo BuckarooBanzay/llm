@@ -25,6 +25,8 @@ function llm.config()
 		max_history = num("llm.max_history", 100),
 		extra_headers = s:get("llm.extra_headers") or "",
 		script_timeout = num("llm.script_timeout", 5),
+		vision = s:get_bool("llm.vision", false),
+		max_images = num("llm.max_images", 2),
 		script_max_nodes = num("llm.script_max_nodes", 262144),
 	}
 end

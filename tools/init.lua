@@ -82,12 +82,18 @@ function llm.run_tool(playername, name, arguments)
 		core.log("action", "[llm] tool " .. name .. " failed for " .. playername .. ": " .. tostring(res))
 		return "error: " .. tostring(res), true
 	end
+	-- a PNG for the model travels separately from the text result
+	local image
+	if type(res) == "table" and type(res._image) == "string" then
+		image = res._image
+		res._image = nil
+	end
 	if res == nil then
 		res = "ok"
 	elseif type(res) ~= "string" then
 		res = json.encode(res)
 	end
-	return llm.util.truncate(res, MAX_RESULT), false
+	return llm.util.truncate(res, MAX_RESULT), false, image
 end
 
 -- shared JSON schema snippets
@@ -112,4 +118,5 @@ dofile(MP .. "/query.lua")
 dofile(MP .. "/build.lua")
 dofile(MP .. "/shapes.lua")
 dofile(MP .. "/script.lua")
+dofile(MP .. "/render.lua")
 dofile(MP .. "/lua.lua")

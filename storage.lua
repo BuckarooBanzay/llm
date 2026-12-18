@@ -31,7 +31,21 @@ function llm.storage_save(playername, pdata)
 			s.messages = trimmed
 			msgs = trimmed
 		end
-		sessions[i] = {id = s.id, uid = s.uid, title = s.title, messages = msgs}
+		-- images (render_view) are kept in memory only
+		local stored = msgs
+		for j, m in ipairs(msgs) do
+			if m.image then
+				if stored == msgs then
+					stored = {}
+					for k, v in ipairs(msgs) do stored[k] = v end
+				end
+				local c = {}
+				for k, v in pairs(m) do c[k] = v end
+				c.image = nil
+				stored[j] = c
+			end
+		end
+		sessions[i] = {id = s.id, uid = s.uid, title = s.title, messages = stored}
 	end
 	storage:set_string(key(playername), core.serialize({
 		sessions = sessions,

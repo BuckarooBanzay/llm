@@ -94,6 +94,7 @@ local function system_prompt(playername)
 			.. "for anything larger or with repetition (houses, towers, patterns) write a build_script. "
 			.. "Orient stairs, logs, chests, torches etc. with facing/upside_down/axis/attach instead of raw param2. "
 		.. "Build next to the player (not on top of them) unless told otherwise. "
+		.. "After building something larger, look at it with render_view and fix what is wrong. "
 		.. "Every change can be reverted with the undo tool. Keep answers short."
 	if cfg.system_prompt ~= "" then
 		lines[#lines + 1] = cfg.system_prompt
@@ -123,6 +124,17 @@ local function request_messages(playername, s)
 		end
 	end
 
+	-- only the most recent images are sent
+	local send_image = {}
+	local budget = llm.config().max_images
+	for k = #msgs, start, -1 do
+		if budget <= 0 then break end
+		if msgs[k].role == "tool" and msgs[k].image then
+			send_image[msgs[k]] = true
+			budget = budget - 1
+		end
+	end
+
 	local out = {{role = "system", content = system_prompt(playername)}}
 	local i = start
 	while i <= #msgs do
@@ -132,13 +144,27 @@ local function request_messages(playername, s)
 				tool_calls = m.tool_calls, reasoning_content = m.reasoning_content}
 			-- make sure every tool call has a result
 			local results = {}
+			local images = {}
 			local j = i + 1
 			while msgs[j] and msgs[j].role == "tool" do
 				results[msgs[j].tool_call_id] = msgs[j].content
+				if send_image[msgs[j]] then
+					images[#images + 1] = msgs[j]
+				end
 				j = j + 1
 			end
 			for _, tc in ipairs(m.tool_calls) do
 				out[#out + 1] = {role = "tool", tool_call_id = tc.id, content = results[tc.id] or "error: not executed"}
+			end
+			-- tool messages cannot carry images: send them as a user message right after the results
+			if #images > 0 then
+				local content = {{type = "text", text = "Images returned by the tool calls above:"}}
+				for _, im in ipairs(images) do
+					content[#content + 1] = {type = "text", text = im.name .. " (" .. im.tool_call_id .. "):"}
+					content[#content + 1] = {type = "image_url",
+						image_url = {url = "data:image/png;base64," .. im.image}}
+				end
+				out[#out + 1] = {role = "user", content = content}
 			end
 			i = j
 		elseif m.role ~= "tool" then
@@ -216,8 +242,10 @@ local function step(playername, s, iteration)
 		for _, tc in ipairs(calls) do
 			local name = tc["function"].name
 			s.status = "running " .. name .. "…"
-			local result, failed = llm.run_tool(playername, name, tc["function"].arguments)
-			add(s, {role = "tool", tool_call_id = tc.id, name = name, content = result, failed = failed or nil})
+			local result, failed, image = llm.run_tool(playername, name, tc["function"].arguments)
+			-- images stay in memory only (not stored)
+			add(s, {role = "tool", tool_call_id = tc.id, name = name, content = result, failed = failed or nil,
+				image = image and core.encode_base64(image) or nil})
 		end
 		session.save(playername)
 

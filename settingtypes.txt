@@ -40,3 +40,10 @@ llm.script_timeout (Build script time limit) float 5 0.1 60
 
 # Maximum number of nodes a single build_script may place
 llm.script_max_nodes (Build script max nodes) int 262144 1 10000000
+
+# The model accepts images: render_view then returns PNG images (needs the isogen mod).
+# Leave off for text-only models, they reject requests with images.
+llm.vision (Model supports images) bool false
+
+# How many of the most recent render_view images are sent with each request (older ones are dropped)
+llm.max_images (Images per request) int 2 0 20
