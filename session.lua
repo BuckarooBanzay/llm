@@ -89,7 +89,8 @@ local function system_prompt(playername)
 		lines[#lines + 1] = "Game: " .. (game.title or game.id) .. "."
 	end
 	lines[#lines + 1] = "Use the tools to inspect and change the world. Node names differ between games: "
-		.. "always look them up with search_items or list_nodes before building, never guess. "
+		.. "always look them up with search_items or list_nodes before building, never guess; "
+		.. "suggest_palette lists the building materials with matching stairs, slabs, glass and lights. "
 		.. "Prefer the bulk tools (fill_area, walls, roof, build_layers, shapes) over many single set_node calls; "
 			.. "for anything larger or with repetition (houses, towers, patterns) write a build_script. "
 			.. "Orient stairs, logs, chests, torches etc. with facing/upside_down/axis/attach instead of raw param2. "

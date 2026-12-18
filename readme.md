@@ -56,6 +56,11 @@ with every model. With `llm.vision = true` and the optional [isogen](https://con
 mod it renders PNG images instead, including isometric views from each corner. Images go to the model as a user message
 after the tool results, only the most recent `llm.max_images` are sent, and they are not stored with the session.
 
+Materials: `suggest_palette` lists the game's building blocks by family (wood, log, stone, brick, plaster, metal, wool,
+other) with their stairs and slabs (found by craft recipe or name), glass, lights and fences, plus a few ready-made
+style combinations. Map colors are included when `isogen` is installed. The `roof` tool uses the same lookup to find
+stairs for materials outside the `stairs:` naming scheme.
+
 Orientation: `set_node`, `set_nodes`, `fill_area`, `line`, `build_layers` palette entries and `build_script` accept
 `facing` (north/south/east/west/up/down: the direction the node's front faces, as if placed by hand; a stair facing
 south climbs toward north), `upside_down` (stairs, slabs), `axis` (x/y/z for logs) and `attach` (surface a torch,

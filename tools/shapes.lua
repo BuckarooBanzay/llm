@@ -221,6 +221,8 @@ local function stair_for(name, explicit)
 	if candidate and core.registered_nodes[candidate] then
 		return candidate
 	end
+	-- other naming schemes (moreblocks, mcl_stairs...), matched by craft recipe
+	return llm.palette.stair_for(name)
 end
 
 -- stair param2 for an ascent direction
