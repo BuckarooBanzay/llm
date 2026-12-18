@@ -1,0 +1,72 @@
+# llm
+
+Chat with an OpenAI-compatible LLM inside Luanti. The model can inspect and build in the world through built-in tools.
+
+* `/llm` opens the chat window. `/llm <message>` sends a message to the current session and opens it.
+* Chat sessions are tabs (`+` creates a new one). Each tab shows the history, including tool calls and their results.
+* Sessions are stored per player and survive restarts.
+* Requires the `llm` privilege. Build tools respect area protection.
+
+## Setup
+
+Add the mod to the HTTP whitelist in `minetest.conf`:
+
+```
+secure.http_mods = llm
+```
+
+Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
+
+| Setting | Default | Description |
+|---|---|---|
+| `llm.endpoint` | `https://api.openai.com/v1` | API base URL; `/chat/completions` is appended |
+| `llm.api_key` | | Bearer token (leave empty for local servers) |
+| `llm.model` | | Model name, e.g. `gpt-4o-mini`, `qwen2.5:14b` |
+| `llm.max_tool_iterations` | 10 | Maximum tool-call rounds per message |
+| `llm.max_tokens` | 0 | 0 = server default |
+| `llm.temperature` | -1 | -1 = server default |
+| `llm.system_prompt` | | Extra instructions appended to the system prompt |
+| `llm.timeout` | 120 | HTTP timeout in seconds |
+| `llm.max_volume` | 32768 | Maximum number of nodes per build call |
+| `llm.max_history` | 100 | Maximum history messages sent per request |
+| `llm.extra_headers` | | Extra headers, `Name: value` pairs separated by `;`. Placeholders: `{session}` (stable id of the chat tab), `{player}` |
+
+For `opencode.ai` endpoints the `x-opencode-session: {session}` header is sent automatically (unless `llm.extra_headers` sets it).
+Models included in an OpenCode Go subscription use `https://opencode.ai/inference/go/openai/v1`; `https://opencode.ai/inference/openai/v1` is billed from the account balance.
+
+Reasoning models that return `reasoning_content` (e.g. DeepSeek) get it sent back with their tool calls, as they require.
+
+The model must support tool calling: OpenAI, Ollama (`http://localhost:11434/v1`), llama.cpp server, vLLM, OpenRouter and similar all work.
+
+## Tools
+
+Query: `get_player_info`, `get_pointed_node`, `get_worldedit_region` (if worldedit is installed), `get_node`,
+`get_area`, `get_surface_height`, `get_heightmap`, `find_nodes`, `list_nodes`, `search_items`, `list_mods`, `get_node_def`
+
+Build: `set_node`, `set_nodes`, `fill_area`, `remove_area`, `replace_in_area`, `build_layers` (ASCII blueprint), `teleport_player`
+
+Shapes: `sphere`, `dome`, `cylinder`, `line`, `pyramid`, `walls`, `roof` (gable/hip/flat, uses stairs)
+
+Undo: `undo` reverts the last build changes of the player. Snapshots are kept in memory (20 steps) and are lost on restart. Node metadata is not restored.
+
+Admin: `run_lua` runs arbitrary, **unsandboxed** Lua code. It is only offered to players with the `server` privilege. Its `set_node`/`build` helpers can be undone; direct `core.*` calls cannot.
+
+## Adding tools from other mods
+
+```lua
+llm.register_tool("my_tool", {
+	description = "What it does",
+	parameters = {
+		type = "object",
+		properties = { pos = llm.schema.pos() },
+		required = { "pos" },
+	},
+	privs = { interact = true }, -- optional
+	func = function(playername, args)
+		local pos = llm.util.pos(args.pos) -- raises a clean error on invalid input
+		return { result = "..." } -- table (sent as JSON) or string; error() to fail
+	end,
+})
+```
+
+`llm.vm.write(playername, pos1, pos2, fn)` is the protection-checked, undoable bulk writer used by the built-in tools.

@@ -1,0 +1,291 @@
+-- Formspec chat interface
+local session = llm.session
+local FORMNAME = "llm:main"
+
+local W, H = 18, 13
+local HIST_X, HIST_Y, HIST_W, HIST_H = 0.3, 1.25, 17.0, 10.0
+local TEXT_W = HIST_W - 0.4
+local CHARS_PER_LINE = 100  -- conservative estimate for TEXT_W
+local PARA_H = 0.55       -- height of a line after a hard line break
+local WRAP_H = 0.4        -- height of a soft-wrapped continuation line
+local MAX_RENDERED = 80     -- most recent messages shown
+local SCROLL_FACTOR = 0.1
+
+local state = {} -- playername -> {open = bool, follow = bool, scroll = n, scroll_max = n}
+
+local function get_state(name)
+	local st = state[name]
+	if not st then
+		st = {follow = true, scroll = 0, scroll_max = 0}
+		state[name] = st
+	end
+	return st
+end
+
+local function esc(s)
+	return core.formspec_escape(s)
+end
+
+-- escape for hypertext markup and apply a little markdown
+local function ht(s, markdown)
+	s = s:gsub("\\", "\\\\"):gsub("<", "\\<")
+	if markdown then
+		s = s:gsub("```[%w_-]*\n?(.-)```", "<mono>%1</mono>")
+		s = s:gsub("`([^`\n]+)`", "<mono>%1</mono>")
+		s = s:gsub("%*%*([^*\n]+)%*%*", "<b>%1</b>")
+		s = s:gsub("\n#+ ([^\n]+)", "\n<b>%1</b>")
+		s = s:gsub("^#+ ([^\n]+)", "<b>%1</b>")
+	end
+	return s
+end
+
+local function shorten(s, max)
+	s = tostring(s or "")
+	if #s > max then
+		return s:sub(1, max) .. "…"
+	end
+	return s
+end
+
+-- estimated display height of a plain text: hard line breaks start a new
+-- paragraph (taller) than soft-wrapped continuation lines
+local function text_height(text)
+	local h = 0
+	for line in (text .. "\n"):gmatch("(.-)\n") do
+		local len = #line:gsub("[\128-\191]", "")
+		h = h + PARA_H + math.max(0, math.ceil(len / CHARS_PER_LINE) - 1) * WRAP_H
+	end
+	return h
+end
+
+-- add spaces after JSON separators (not inside node names) so long results can wrap
+local function spaced_json(s)
+	s = s:gsub('([%]}"%d]),([^%s])', "%1, %2")
+	s = s:gsub('":([^%s])', '": %1')
+	return s
+end
+
+-- returns markup and plain text (for height estimation) of a message
+local function render_message(m)
+	if m.role == "user" then
+		local text = m.content or ""
+		return "<b><style color=#7fd4ff>You:</style></b> " .. ht(text), "You: " .. text
+	elseif m.role == "assistant" then
+		local parts, plain = {}, {}
+		if m.content and m.content:trim() ~= "" then
+			local text = m.content:trim()
+			parts[#parts + 1] = "<b><style color=#a6e22e>Assistant:</style></b> " .. ht(text, true)
+			plain[#plain + 1] = "Assistant: " .. text
+		end
+		for _, tc in ipairs(m.tool_calls or {}) do
+			local args = spaced_json(shorten(tc["function"].arguments, 240))
+			parts[#parts + 1] = "<style color=#e6db74>→ <b>" .. ht(tc["function"].name) .. "</b></style> "
+				.. "<style color=#c8c0a0>" .. ht(args) .. "</style>"
+			plain[#plain + 1] = "→ " .. tc["function"].name .. " " .. args
+		end
+		return table.concat(parts, "\n"), table.concat(plain, "\n")
+	elseif m.role == "tool" then
+		local text = spaced_json(shorten(m.content, 300):gsub("\n", " "))
+		local color = m.failed and "#ff7070" or "#9a9a9a"
+		return "<style color=" .. color .. ">   ↳ " .. ht(text) .. "</style>", "   ↳ " .. text
+	elseif m.role == "error" then
+		local text = m.content or ""
+		return "<b><style color=#ff5555>Error:</style></b> <style color=#ff9090>" .. ht(text) .. "</style>",
+			"Error: " .. text
+	else
+		local text = m.content or ""
+		return "<style color=#9a9a9a><i>" .. ht(text) .. "</i></style>", text
+	end
+end
+
+local function formspec(name)
+	local s, pdata = session.current(name)
+	local st = get_state(name)
+	local fs = {
+		"formspec_version[7]",
+		("size[%f,%f]"):format(W, H),
+	}
+
+	-- tabs
+	local titles = {}
+	for i, sess in ipairs(pdata.sessions) do
+		titles[i] = esc((sess.busy and "* " or "") .. sess.title)
+	end
+	titles[#titles + 1] = "+"
+	fs[#fs + 1] = ("tabheader[0,0;tabs;%s;%d;false;true]"):format(table.concat(titles, ","), pdata.current)
+
+	-- toolbar
+	fs[#fs + 1] = ("field[0.3,0.35;5,0.7;title;;%s]"):format(esc(s.title))
+	fs[#fs + 1] = "field_close_on_enter[title;false]"
+	fs[#fs + 1] = "button[5.4,0.35;1.8,0.7;rename;Rename]"
+	if s.busy then
+		fs[#fs + 1] = "button[11.4,0.35;2,0.7;stop;Stop]"
+	end
+	fs[#fs + 1] = "button[13.5,0.35;2,0.7;clear;Clear]"
+	fs[#fs + 1] = "button[15.6,0.35;2.1,0.7;close_session;Close]"
+	fs[#fs + 1] = "tooltip[close_session;Delete this chat session]"
+	fs[#fs + 1] = "tooltip[clear;Clear the history of this chat session]"
+
+	-- history
+	fs[#fs + 1] = ("box[%f,%f;%f,%f;#00000060]"):format(HIST_X, HIST_Y, HIST_W + 0.4, HIST_H)
+	fs[#fs + 1] = ("scroll_container[%f,%f;%f,%f;hist;vertical;%f]"):format(
+		HIST_X, HIST_Y, HIST_W, HIST_H, SCROLL_FACTOR)
+	local y = 0.1
+	local first = math.max(1, #s.messages - MAX_RENDERED + 1)
+	if first > 1 then
+		fs[#fs + 1] = ("label[0.2,%f;%s]"):format(y + 0.2, esc("(" .. (first - 1) .. " older messages hidden)"))
+		y = y + 0.5
+	end
+	if #s.messages == 0 then
+		local cfg_err = llm.config_error()
+		local text = cfg_err and ("<style color=#ff5555>" .. ht(cfg_err) .. "</style>")
+			or ("<style color=#9a9a9a><i>Ask me to build or find something, e.g. "
+				.. "\"build a small stone house next to me\".</i></style>")
+		fs[#fs + 1] = ("hypertext[0.2,%f;%f,1.5;msg_hint;%s]"):format(y, TEXT_W, esc(text))
+		y = y + 1.5
+	end
+	for i = first, #s.messages do
+		local markup, plain = render_message(s.messages[i])
+		if markup ~= "" then
+			local h = text_height(plain) + 0.1
+			fs[#fs + 1] = ("hypertext[0.2,%f;%f,%f;msg%d;%s]"):format(y, TEXT_W, h, i, esc(markup))
+			y = y + h + 0.1
+		end
+	end
+	fs[#fs + 1] = "scroll_container_end[]"
+
+	local max = math.max(0, math.ceil((y + 0.2 - HIST_H) / SCROLL_FACTOR))
+	st.scroll_max = max
+	if st.follow or st.scroll > max then
+		st.scroll = max
+	end
+	fs[#fs + 1] = ("scrollbaroptions[min=0;max=%d;smallstep=10;largestep=%d;thumbsize=%d]"):format(
+		max, math.floor(HIST_H / SCROLL_FACTOR * 0.8), math.floor(HIST_H / SCROLL_FACTOR))
+	fs[#fs + 1] = ("scrollbar[%f,%f;0.35,%f;vertical;hist;%d]"):format(HIST_X + HIST_W + 0.05, HIST_Y, HIST_H, st.scroll)
+
+	-- status + input
+	local status = s.status or ""
+	if s.busy and status == "" then status = "working…" end
+	local color = status == "error" and "#ff5555" or "#e6db74"
+	fs[#fs + 1] = ("label[0.3,11.65;%s]"):format(core.colorize(color, esc(status)))
+	fs[#fs + 1] = "field[0.3,12;14.9,0.8;input;;]"
+	fs[#fs + 1] = "field_close_on_enter[input;false]"
+	fs[#fs + 1] = ("button[15.4,12;2.3,0.8;send;%s]"):format(s.busy and "Busy…" or "Send")
+	fs[#fs + 1] = "set_focus[input;true]"
+
+	return table.concat(fs)
+end
+
+function llm.show(name)
+	local st = get_state(name)
+	st.open = true
+	core.show_formspec(name, FORMNAME, formspec(name))
+end
+
+local function refresh(name)
+	local st = state[name]
+	if st and st.open and core.get_player_by_name(name) then
+		core.show_formspec(name, FORMNAME, formspec(name))
+	end
+end
+
+llm.on_session_update = function(name)
+	refresh(name)
+end
+
+core.register_on_player_receive_fields(function(player, formname, fields)
+	if formname ~= FORMNAME then return end
+	local name = player:get_player_name()
+	local st = get_state(name)
+
+	if fields.quit then
+		st.open = false
+		return true
+	end
+	if not core.check_player_privs(name, {llm = true}) then
+		return true
+	end
+
+	local s, pdata = session.current(name)
+
+	-- scrollbar movement: remember position, no redraw
+	if fields.hist and not (fields.send or fields.key_enter_field or fields.rename or fields.clear
+			or fields.close_session or fields.stop) then
+		local value = tonumber(fields.hist:match(":(%d+)"))
+		local tab = tonumber(fields.tabs)
+		if value and (not tab or tab == pdata.current) then
+			st.scroll = value
+			st.follow = value >= st.scroll_max
+			return true
+		end
+	end
+
+	local tab = tonumber(fields.tabs)
+	if tab and tab ~= pdata.current then
+		if tab > #pdata.sessions then
+			session.new(name, pdata)
+			session.save(name)
+		else
+			pdata.current = tab
+		end
+		st.follow = true
+		llm.show(name)
+		return true
+	end
+
+	if fields.send or fields.key_enter_field == "input" then
+		local text = fields.input or ""
+		if text:trim() ~= "" then
+			st.follow = true
+			local ok, err = session.send(name, s, text)
+			if not ok and err then
+				s.status = err
+			end
+		end
+	elseif fields.rename or fields.key_enter_field == "title" then
+		local title = (fields.title or ""):trim()
+		if title ~= "" then
+			s.title = title:sub(1, 40)
+			session.save(name)
+		end
+	elseif fields.stop then
+		session.stop(name, s)
+	elseif fields.clear then
+		if not s.busy then
+			s.messages = {}
+			s.status = ""
+			session.save(name)
+		end
+	elseif fields.close_session then
+		session.close(name, pdata.current)
+		st.follow = true
+	end
+
+	llm.show(name)
+	return true
+end)
+
+core.register_on_leaveplayer(function(player)
+	state[player:get_player_name()] = nil
+end)
+
+core.register_chatcommand("llm", {
+	params = "[message]",
+	description = "Open the LLM chat assistant (optionally sending a message)",
+	privs = {llm = true},
+	func = function(name, param)
+		if not core.get_player_by_name(name) then
+			return false, "You must be online to use the chat window"
+		end
+		param = param:trim()
+		if param ~= "" then
+			local s = session.current(name)
+			local ok, err = session.send(name, s, param)
+			if not ok then
+				return false, err
+			end
+		end
+		llm.show(name)
+		return true
+	end,
+})

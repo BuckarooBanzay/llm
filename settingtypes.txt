@@ -1,0 +1,36 @@
+# OpenAI-compatible API base URL (e.g. https://api.openai.com/v1 or http://localhost:11434/v1).
+# "/chat/completions" is appended unless already present.
+llm.endpoint (API endpoint URL) string https://api.openai.com/v1
+
+# API key, sent as "Authorization: Bearer <key>". Leave empty for local servers without auth.
+llm.api_key (API key) string
+
+# Model name, e.g. gpt-4o-mini, qwen2.5:14b
+llm.model (Model) string
+
+# Maximum number of tool-call rounds for a single chat message
+llm.max_tool_iterations (Max tool iterations per message) int 10 1 100
+
+# Maximum tokens per response, 0 = server default
+llm.max_tokens (Max tokens per response) int 0 0 1000000
+
+# Sampling temperature, -1 = server default
+llm.temperature (Temperature) float -1 -1 2
+
+# Additional instructions appended to the built-in system prompt
+llm.system_prompt (Additional system prompt) string
+
+# HTTP request timeout in seconds
+llm.timeout (HTTP timeout) int 120 5 600
+
+# Maximum number of nodes a single build tool call may touch
+llm.max_volume (Max nodes per build call) int 32768 1 10000000
+
+# Maximum number of history messages sent per request (older ones are dropped)
+llm.max_history (Max history messages per request) int 100 10 2000
+
+# Extra HTTP headers, "Name: value" pairs separated by ";".
+# Placeholders: {session} = id of the chat tab, {player} = player name.
+# Example: x-opencode-session: {session}
+# (for opencode.ai endpoints the x-opencode-session header is added automatically)
+llm.extra_headers (Extra HTTP headers) string

@@ -1,0 +1,41 @@
+-- Persist chat sessions per player in mod storage
+local storage = core.get_mod_storage()
+
+local MAX_STORED_MESSAGES = 400
+
+local function key(playername)
+	return "player:" .. playername
+end
+
+function llm.storage_load(playername)
+	local s = storage:get_string(key(playername))
+	if s == "" then return nil end
+	local data = core.deserialize(s, true)
+	if type(data) ~= "table" or type(data.sessions) ~= "table" then
+		core.log("warning", "[llm] could not load sessions of " .. playername)
+		return nil
+	end
+	return data
+end
+
+-- only persistent fields are stored (no busy/status flags)
+function llm.storage_save(playername, pdata)
+	local sessions = {}
+	for i, s in ipairs(pdata.sessions) do
+		local msgs = s.messages
+		if #msgs > MAX_STORED_MESSAGES then
+			local start = #msgs - MAX_STORED_MESSAGES + 1
+			while msgs[start] and msgs[start].role ~= "user" do start = start + 1 end
+			local trimmed = {}
+			for j = start, #msgs do trimmed[#trimmed + 1] = msgs[j] end
+			s.messages = trimmed
+			msgs = trimmed
+		end
+		sessions[i] = {id = s.id, uid = s.uid, title = s.title, messages = msgs}
+	end
+	storage:set_string(key(playername), core.serialize({
+		sessions = sessions,
+		current = pdata.current,
+		next_id = pdata.next_id,
+	}))
+end
