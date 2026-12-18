@@ -9,7 +9,7 @@ llm.api_key (API key) string
 llm.model (Model) string
 
 # Maximum number of tool-call rounds for a single chat message
-llm.max_tool_iterations (Max tool iterations per message) int 10 1 100
+llm.max_tool_iterations (Max tool iterations per message) int 50 1 100
 
 # Maximum tokens per response, 0 = server default
 llm.max_tokens (Max tokens per response) int 0 0 1000000
