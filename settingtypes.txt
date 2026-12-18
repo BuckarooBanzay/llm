@@ -21,7 +21,7 @@ llm.temperature (Temperature) float -1 -1 2
 llm.system_prompt (Additional system prompt) string
 
 # HTTP request timeout in seconds
-llm.timeout (HTTP timeout) int 120 5 600
+llm.timeout (HTTP timeout) int 300 5 600
 
 # Maximum number of nodes a single build tool call may touch
 llm.max_volume (Max nodes per build call) int 32768 1 10000000

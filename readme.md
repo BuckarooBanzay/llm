@@ -26,7 +26,7 @@ Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
 | `llm.max_tokens` | 0 | 0 = server default |
 | `llm.temperature` | -1 | -1 = server default |
 | `llm.system_prompt` | | Extra instructions appended to the system prompt |
-| `llm.timeout` | 120 | HTTP timeout in seconds |
+| `llm.timeout` | 300 | HTTP timeout in seconds |
 | `llm.max_volume` | 32768 | Maximum number of nodes per build call |
 | `llm.max_history` | 100 | Maximum history messages sent per request |
 | `llm.script_timeout` | 5 | Time limit for `build_script` in seconds |

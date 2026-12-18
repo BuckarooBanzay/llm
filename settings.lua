@@ -20,7 +20,7 @@ function llm.config()
 		max_tokens = num("llm.max_tokens", 0),
 		temperature = num("llm.temperature", -1),
 		system_prompt = s:get("llm.system_prompt") or "",
-		timeout = num("llm.timeout", 120),
+		timeout = num("llm.timeout", 300),
 		max_volume = num("llm.max_volume", 32768),
 		max_history = num("llm.max_history", 100),
 		extra_headers = s:get("llm.extra_headers") or "",
