@@ -34,3 +34,9 @@ llm.max_history (Max history messages per request) int 100 10 2000
 # Example: x-opencode-session: {session}
 # (for opencode.ai endpoints the x-opencode-session header is added automatically)
 llm.extra_headers (Extra HTTP headers) string
+
+# Maximum run time of a build_script in seconds (the server is blocked while it runs)
+llm.script_timeout (Build script time limit) float 5 0.1 60
+
+# Maximum number of nodes a single build_script may place
+llm.script_max_nodes (Build script max nodes) int 262144 1 10000000

@@ -16,13 +16,14 @@ vm.get_cid = get_cid
 
 -- Write nodes in the box p1..p2.
 -- fn(x, y, z, cur_cid, cur_param2) returns node name (or nil to keep) and optional param2 (default 0)
--- opts.undo: existing undo entry to add to (otherwise a new one is committed), opts.label: undo label
+-- opts.undo: existing undo entry to add to (otherwise a new one is committed), opts.label: undo label,
+-- opts.no_limit: skip the llm.max_volume check (caller enforces its own limit)
 function vm.write(playername, p1, p2, fn, opts)
 	opts = opts or {}
 	local minp, maxp = vector.sort(p1, p2)
 	local volume = util.volume(minp, maxp)
 	local max_volume = llm.config().max_volume
-	if volume > max_volume then
+	if not opts.no_limit and volume > max_volume then
 		util.fail("area too large: %d nodes (max %d per call), split it into smaller parts", volume, max_volume)
 	end
 

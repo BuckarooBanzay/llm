@@ -123,6 +123,7 @@ local function bresenham(p1, p2)
 	end
 	return points
 end
+util.bresenham = bresenham
 
 llm.register_tool("line", {
 	description = "Build a straight line between two points (e.g. beams, rails, diagonal supports).",

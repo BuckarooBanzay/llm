@@ -24,6 +24,8 @@ function llm.config()
 		max_volume = num("llm.max_volume", 32768),
 		max_history = num("llm.max_history", 100),
 		extra_headers = s:get("llm.extra_headers") or "",
+		script_timeout = num("llm.script_timeout", 5),
+		script_max_nodes = num("llm.script_max_nodes", 262144),
 	}
 end
 

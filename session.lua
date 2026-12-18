@@ -90,7 +90,8 @@ local function system_prompt(playername)
 	end
 	lines[#lines + 1] = "Use the tools to inspect and change the world. Node names differ between games: "
 		.. "always look them up with search_items or list_nodes before building, never guess. "
-		.. "Prefer the bulk tools (fill_area, walls, roof, build_layers, shapes) over many single set_node calls. "
+		.. "Prefer the bulk tools (fill_area, walls, roof, build_layers, shapes) over many single set_node calls; "
+			.. "for anything larger or with repetition (houses, towers, patterns) write a build_script. "
 		.. "Build next to the player (not on top of them) unless told otherwise. "
 		.. "Every change can be reverted with the undo tool. Keep answers short."
 	if cfg.system_prompt ~= "" then

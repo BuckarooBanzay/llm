@@ -29,6 +29,8 @@ Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
 | `llm.timeout` | 120 | HTTP timeout in seconds |
 | `llm.max_volume` | 32768 | Maximum number of nodes per build call |
 | `llm.max_history` | 100 | Maximum history messages sent per request |
+| `llm.script_timeout` | 5 | Time limit for `build_script` in seconds |
+| `llm.script_max_nodes` | 262144 | Maximum nodes a single `build_script` may place |
 | `llm.extra_headers` | | Extra headers, `Name: value` pairs separated by `;`. Placeholders: `{session}` (stable id of the chat tab), `{player}` |
 
 For `opencode.ai` endpoints the `x-opencode-session: {session}` header is sent automatically (unless `llm.extra_headers` sets it).
@@ -46,6 +48,11 @@ Query: `get_player_info`, `get_pointed_node`, `get_worldedit_region` (if worlded
 Build: `set_node`, `set_nodes`, `fill_area`, `remove_area`, `replace_in_area`, `build_layers` (ASCII blueprint), `teleport_player`
 
 Shapes: `sphere`, `dome`, `cylinder`, `line`, `pyramid`, `walls`, `roof` (gable/hip/flat, uses stairs)
+
+Script: `build_script` runs model-written Lua in a sandbox that can only plan nodes (`set`, `fill`, `box`, `walls`,
+`clear`, `line`, `sphere`, `cylinder`) and read the world (`get`, `ground`, `exists`), in coordinates relative to an
+optional `origin`. The plan is written in one undoable step when the script finishes; if it fails, nothing is built.
+Time and memory are limited, but the limits are best effort: a determined script can still stall the server briefly.
 
 Undo: `undo` reverts the last build changes of the player. Snapshots are kept in memory (20 steps) and are lost on restart. Node metadata is not restored.
 
