@@ -92,6 +92,7 @@ local function system_prompt(playername)
 		.. "always look them up with search_items or list_nodes before building, never guess. "
 		.. "Prefer the bulk tools (fill_area, walls, roof, build_layers, shapes) over many single set_node calls; "
 			.. "for anything larger or with repetition (houses, towers, patterns) write a build_script. "
+			.. "Orient stairs, logs, chests, torches etc. with facing/upside_down/axis/attach instead of raw param2. "
 		.. "Build next to the player (not on top of them) unless told otherwise. "
 		.. "Every change can be reverted with the undo tool. Keep answers short."
 	if cfg.system_prompt ~= "" then

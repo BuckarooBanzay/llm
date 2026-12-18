@@ -8,6 +8,7 @@ local MAX_HEIGHTMAP = 64
 local function node_info(pos)
 	local node = core.get_node(pos)
 	local info = {pos = util.pos_table(pos), name = node.name, param2 = node.param2}
+	info.orientation = llm.rotation.describe(node.name, node.param2)
 	if node.name ~= "ignore" then
 		info.light = core.get_node_light(pos)
 		local meta = core.get_meta(pos):to_table()
@@ -110,7 +111,8 @@ if core.get_modpath("worldedit") then
 end
 
 llm.register_tool("get_node", {
-	description = "Get the node at a position: name, param2, light, metadata fields and inventory.",
+	description = "Get the node at a position: name, param2, orientation (facing/axis/attach), light, "
+		.. "metadata fields and inventory.",
 	parameters = {
 		type = "object",
 		properties = {pos = S.pos()},
@@ -381,6 +383,15 @@ llm.register_tool("list_mods", {
 	end,
 })
 
+local ORIENTATION_HINT = {
+	facedir = "use facing (+ upside_down for stairs/slabs) or axis (logs)",
+	colorfacedir = "use facing (+ upside_down for stairs/slabs) or axis (logs)",
+	["4dir"] = "use facing (north/south/east/west)",
+	color4dir = "use facing (north/south/east/west)",
+	wallmounted = "use attach (surface it hangs on) or facing",
+	colorwallmounted = "use attach (surface it hangs on) or facing",
+}
+
 llm.register_tool("get_node_def", {
 	description = "Get the definition of a node: description, drawtype, walkable, groups, light, paramtype2 etc.",
 	parameters = {
@@ -402,6 +413,7 @@ llm.register_tool("get_node_def", {
 			light_source = (def.light_source or 0) > 0 and def.light_source or nil,
 			sunlight_propagates = def.sunlight_propagates or nil,
 			paramtype2 = def.paramtype2,
+			orientation = ORIENTATION_HINT[def.paramtype2],
 			groups = def.groups,
 			has_on_construct = def.on_construct and true or nil,
 		}

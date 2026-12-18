@@ -129,15 +129,17 @@ llm.register_tool("line", {
 	description = "Build a straight line between two points (e.g. beams, rails, diagonal supports).",
 	parameters = {
 		type = "object",
-		properties = {
+		properties = llm.rotation.schema_props({
 			pos1 = S.pos("start"), pos2 = S.pos("end"), name = S.node(),
 			thickness = {type = "integer", description = "width of the line, default 1"},
-		},
+			param2 = {type = "integer"},
+		}),
 		required = {"pos1", "pos2", "name"},
 	},
 	func = function(playername, args)
 		local p1, p2 = util.pos(args.pos1, "pos1"), util.pos(args.pos2, "pos2")
 		local name = util.node_name(args.name)
+		local param2 = llm.rotation.param2(name, args)
 		local t = util.int(args.thickness, "thickness", 1, 1, 9)
 		local lo, hi = -math.floor((t - 1) / 2), math.ceil((t - 1) / 2)
 		local set, list = {}, {}
@@ -149,7 +151,7 @@ llm.register_tool("line", {
 						local h = core.hash_node_position(q)
 						if not set[h] then
 							set[h] = true
-							list[#list + 1] = {pos = q, name = name}
+							list[#list + 1] = {pos = q, name = name, param2 = param2}
 						end
 					end
 				end

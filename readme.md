@@ -49,6 +49,12 @@ Build: `set_node`, `set_nodes`, `fill_area`, `remove_area`, `replace_in_area`, `
 
 Shapes: `sphere`, `dome`, `cylinder`, `line`, `pyramid`, `walls`, `roof` (gable/hip/flat, uses stairs)
 
+Orientation: `set_node`, `set_nodes`, `fill_area`, `line`, `build_layers` palette entries and `build_script` accept
+`facing` (north/south/east/west/up/down: the direction the node's front faces, as if placed by hand; a stair facing
+south climbs toward north), `upside_down` (stairs, slabs), `axis` (x/y/z for logs) and `attach` (surface a torch,
+sign or ladder hangs on) instead of a raw `param2`. The value is computed from the node's `paramtype2`
+(facedir, 4dir, wallmounted and their color variants). `get_node` reports a placed node's orientation the same way.
+
 Script: `build_script` runs model-written Lua in a sandbox that can only plan nodes (`set`, `fill`, `box`, `walls`,
 `clear`, `line`, `sphere`, `cylinder`) and read the world (`get`, `ground`, `exists`), in coordinates relative to an
 optional `origin`. The plan is written in one undoable step when the script finishes; if it fails, nothing is built.

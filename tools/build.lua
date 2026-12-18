@@ -12,18 +12,19 @@ llm.register_tool("set_node", {
 	description = "Place a single node (runs the node's on_construct, e.g. for chests or furnaces).",
 	parameters = {
 		type = "object",
-		properties = {
+		properties = llm.rotation.schema_props({
 			pos = S.pos(),
 			name = S.node(),
-			param2 = {type = "integer", description = "rotation/param2, default 0"},
-		},
+			param2 = {type = "integer", description = "raw param2, default 0 (prefer facing/axis/attach)"},
+		}),
 		required = {"pos", "name"},
 	},
 	func = function(playername, args)
 		local pos = util.pos(args.pos)
+		local name = util.node_name(args.name)
 		core.load_area(pos)
 		return llm.vm.set_list(playername, {
-			{pos = pos, name = util.node_name(args.name), param2 = util.int(args.param2, "param2", 0, 0, 255)},
+			{pos = pos, name = name, param2 = llm.rotation.param2(name, args)},
 		}, {label = "set_node"})
 	end,
 })
@@ -38,11 +39,11 @@ llm.register_tool("set_nodes", {
 				type = "array",
 				items = {
 					type = "object",
-					properties = {
+					properties = llm.rotation.schema_props({
 						x = {type = "integer"}, y = {type = "integer"}, z = {type = "integer"},
 						name = S.node(),
 						param2 = {type = "integer"},
-					},
+					}),
 					required = {"x", "y", "z", "name"},
 				},
 			},
@@ -54,10 +55,11 @@ llm.register_tool("set_nodes", {
 		if #args.nodes > MAX_LIST then util.fail("too many nodes (max %d)", MAX_LIST) end
 		local list = {}
 		for i, n in ipairs(args.nodes) do
+			local name = util.node_name(n.name, "nodes[" .. i .. "].name")
 			list[i] = {
 				pos = util.pos(n.pos or n, "nodes[" .. i .. "]"),
-				name = util.node_name(n.name, "nodes[" .. i .. "].name"),
-				param2 = util.int(n.param2, "param2", 0, 0, 255),
+				name = name,
+				param2 = llm.rotation.param2(name, n),
 			}
 		end
 		return llm.vm.set_list(playername, list, {label = "set_nodes"})
@@ -69,18 +71,18 @@ llm.register_tool("fill_area", {
 		.. "(floor, ceiling and walls) is placed and the inside is left untouched.",
 	parameters = {
 		type = "object",
-		properties = {
+		properties = llm.rotation.schema_props({
 			pos1 = S.pos("corner 1"), pos2 = S.pos("corner 2"),
 			name = S.node(),
 			param2 = {type = "integer"},
 			hollow = {type = "boolean"},
-		},
+		}),
 		required = {"pos1", "pos2", "name"},
 	},
 	func = function(playername, args)
 		local p1, p2 = box_args(args)
 		local name = util.node_name(args.name)
-		local param2 = util.int(args.param2, "param2", 0, 0, 255)
+		local param2 = llm.rotation.param2(name, args)
 		local minp, maxp = vector.sort(p1, p2)
 		local hollow = args.hollow == true
 		return llm.vm.write(playername, minp, maxp, function(x, y, z)
@@ -132,7 +134,8 @@ llm.register_tool("build_layers", {
 	description = "Build a structure from an ASCII blueprint. 'layers' is a list of horizontal layers from bottom "
 		.. "(y = origin.y) upwards; each layer is a list of row strings, row i is z = origin.z + i - 1, "
 		.. "character j is x = origin.x + j - 1. 'palette' maps single characters to node names "
-		.. "(or {name, param2}). '.' and ' ' leave the node unchanged; map a character to 'air' to clear.",
+		.. "(or an object {name, facing, upside_down, axis, attach, param2} for oriented nodes like stairs). "
+		.. "'.' and ' ' leave the node unchanged; map a character to 'air' to clear.",
 	parameters = {
 		type = "object",
 		properties = {
@@ -140,7 +143,11 @@ llm.register_tool("build_layers", {
 			palette = {
 				type = "object",
 				description = "character -> node name, e.g. {\"#\": \"default:cobble\", \"G\": \"default:glass\"}",
-				additionalProperties = {type = "string"},
+				additionalProperties = {anyOf = {
+					{type = "string"},
+					{type = "object", properties = llm.rotation.schema_props({name = S.node(), param2 = {type = "integer"}}),
+						required = {"name"}},
+				}},
 			},
 			layers = {
 				type = "array",
@@ -158,7 +165,10 @@ llm.register_tool("build_layers", {
 		for ch, v in pairs(args.palette) do
 			if type(ch) ~= "string" or #ch ~= 1 then util.fail("palette keys must be single characters") end
 			if type(v) == "table" then
-				palette[ch] = {util.node_name(v.name or v[1]), util.int(v.param2 or v[2], "param2", 0, 0, 255)}
+				local name = util.node_name(v.name or v[1], "palette['" .. ch .. "']")
+				local spec = {param2 = v.param2 or v[2], facing = v.facing, upside_down = v.upside_down,
+					axis = v.axis, attach = v.attach}
+				palette[ch] = {name, llm.rotation.param2(name, spec)}
 			else
 				palette[ch] = {util.node_name(v), 0}
 			end

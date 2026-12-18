@@ -87,8 +87,17 @@ local function make_env(ctx)
 		return res
 	end
 
-	local function p2arg(v)
+	-- param2 argument: number, facing string ("north") or table {facing, upside_down, axis, attach, param2}
+	local function p2arg(v, name)
 		if v == nil then return 0 end
+		if type(v) == "string" and not tonumber(v) then
+			v = {facing = v}
+		end
+		if type(v) == "table" then
+			local ok, res = pcall(llm.rotation.param2, name, v)
+			if not ok then error(res, 3) end
+			return res
+		end
 		local n = num(v, "param2")
 		if n < 0 or n > 255 then error("'param2' must be 0..255", 3) end
 		return n
@@ -116,7 +125,8 @@ local function make_env(ctx)
 
 	function env.set(x, y, z, name, param2)
 		x, y, z = coord(x, y, z)
-		plot(x, y, z, resolve(name), p2arg(param2))
+		name = resolve(name)
+		plot(x, y, z, name, p2arg(param2, name))
 	end
 
 	local function fill(x1, y1, z1, x2, y2, z2, name, param2, mode)
@@ -136,17 +146,20 @@ local function make_env(ctx)
 
 	function env.fill(x1, y1, z1, x2, y2, z2, name, param2)
 		local ax, ay, az, bx, by, bz = box_coords(x1, y1, z1, x2, y2, z2)
-		fill(ax, ay, az, bx, by, bz, resolve(name), p2arg(param2))
+		name = resolve(name)
+		fill(ax, ay, az, bx, by, bz, name, p2arg(param2, name))
 	end
 
 	function env.box(x1, y1, z1, x2, y2, z2, name, param2)
 		local ax, ay, az, bx, by, bz = box_coords(x1, y1, z1, x2, y2, z2)
-		fill(ax, ay, az, bx, by, bz, resolve(name), p2arg(param2), "box")
+		name = resolve(name)
+		fill(ax, ay, az, bx, by, bz, name, p2arg(param2, name), "box")
 	end
 
 	function env.walls(x1, y1, z1, x2, y2, z2, name, param2)
 		local ax, ay, az, bx, by, bz = box_coords(x1, y1, z1, x2, y2, z2)
-		fill(ax, ay, az, bx, by, bz, resolve(name), p2arg(param2), "walls")
+		name = resolve(name)
+		fill(ax, ay, az, bx, by, bz, name, p2arg(param2, name), "walls")
 	end
 
 	function env.clear(x1, y1, z1, x2, y2, z2)
@@ -157,7 +170,8 @@ local function make_env(ctx)
 	function env.line(x1, y1, z1, x2, y2, z2, name, param2)
 		local ax, ay, az = coord(x1, y1, z1)
 		local bx, by, bz = coord(x2, y2, z2)
-		name, param2 = resolve(name), p2arg(param2)
+		name = resolve(name)
+		param2 = p2arg(param2, name)
 		for _, p in ipairs(util.bresenham(vector.new(ax, ay, az), vector.new(bx, by, bz))) do
 			plot(p.x, p.y, p.z, name, param2)
 		end
@@ -431,7 +445,10 @@ llm.register_tool("build_script", {
 		.. "sphere(cx,cy,cz,r,node[,hollow]); cylinder(x,y,z,r,height,node[,hollow]) vertical, from y upwards; "
 		.. "get(x,y,z) -> name, param2 (planned or existing node); ground(x,z[,y_min,y_max]) -> y of the highest "
 		.. "solid node (default range -32..32, relative), nil if none; exists(name) -> resolved node name or nil "
-		.. "(use for fallbacks); print(...). Variables: origin (world position), player (player position "
+		.. "(use for fallbacks); print(...). The optional param2 argument can be a number, a facing string "
+		.. "(\"north\", \"south\", \"east\", \"west\", \"up\", \"down\": direction the node's front faces; a stair "
+		.. "facing south climbs toward north) or a table {facing=, upside_down=true, axis=\"x\", attach=\"down\"}. "
+		.. "Variables: origin (world position), player (player position "
 		.. "relative to origin). Standard: math, string, table, pairs, ipairs, tostring, tonumber, type, error. "
 		.. "Later calls overwrite earlier ones at the same position. Nothing is built if the script fails; "
 		.. "the whole build is one undo step. Unknown node names raise an error.",

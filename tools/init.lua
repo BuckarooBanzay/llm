@@ -105,6 +105,7 @@ llm.schema = {
 	end,
 }
 
+dofile(MP .. "/rotation.lua")
 dofile(MP .. "/undo.lua")
 dofile(MP .. "/vm.lua")
 dofile(MP .. "/query.lua")
