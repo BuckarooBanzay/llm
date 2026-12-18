@@ -326,7 +326,7 @@ llm.register_tool("suggest_palette", {
 				local s = suggestions(families)
 				if #s > 0 then res.suggestions = s end
 			end
-			res.notes = "Roofs: stairs with facing toward the eaves (low side out), slabs on the ridge, stair_outer/"
+			res.notes = "Roofs: stairs with climbs toward the ridge (low side out), slabs on the ridge, stair_outer/"
 				.. "stair_inner at hip corners. Mix 2-3 contrasting materials: frame/trim around walls, a different "
 				.. "floor and roof. Torches: use attach (and wall_variant on walls, if listed)."
 

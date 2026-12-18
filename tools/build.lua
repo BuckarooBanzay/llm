@@ -4,28 +4,58 @@ local S = llm.schema
 
 local MAX_LIST = 4096
 
+local rotation = llm.rotation
+
+-- write a list via set_list after completing torch/sign/ladder attachments; world lookups for neighbours
+-- see the nodes of the same list first
+local function set_list_attached(playername, list, notes, label)
+	local planned = {}
+	for _, n in ipairs(list) do planned[core.hash_node_position(n.pos)] = n.name end
+	local warnings = rotation.fix_attachments(list, function(pos)
+		local name = planned[core.hash_node_position(pos)]
+		if name then return name end
+		local node = core.get_node_or_nil(pos)
+		return node and node.name
+	end)
+	local res = llm.vm.set_list(playername, list, {label = label})
+	res.warnings = warnings
+	res.notes = rotation.notes_list(notes)
+	if #list == 1 and list[1].name then
+		res.placed = list[1].name
+		res.orientation = rotation.describe(list[1].name, list[1].param2)
+	end
+	return res
+end
+
+local function with_notes(res, notes)
+	if type(res) == "table" then res.notes = rotation.notes_list(notes) end
+	return res
+end
+
 local function box_args(args)
 	return util.pos(args.pos1, "pos1"), util.pos(args.pos2, "pos2")
 end
 
 llm.register_tool("set_node", {
-	description = "Place a single node (runs the node's on_construct, e.g. for chests or furnaces).",
+	description = "Place a single node (runs the node's on_construct, e.g. for chests or furnaces). Torches, "
+		.. "signs and ladders without attach hang on a neighbouring solid node automatically.",
 	parameters = {
 		type = "object",
 		properties = llm.rotation.schema_props({
 			pos = S.pos(),
 			name = S.node(),
-			param2 = {type = "integer", description = "raw param2, default 0 (prefer facing/axis/attach)"},
+			param2 = {type = "integer", description = "raw param2, default 0 (prefer facing/climbs/along/axis/attach)"},
 		}),
 		required = {"pos", "name"},
 	},
 	func = function(playername, args)
 		local pos = util.pos(args.pos)
-		local name = util.node_name(args.name)
-		core.load_area(pos)
-		return llm.vm.set_list(playername, {
-			{pos = pos, name = name, param2 = llm.rotation.param2(name, args)},
-		}, {label = "set_node"})
+		local notes = {}
+		local name, param2, auto = rotation.resolve(util.node_name(args.name), args, notes)
+		core.load_area(vector.subtract(pos, 1), vector.add(pos, 1))
+		return set_list_attached(playername, {
+			{pos = pos, name = name, param2 = param2, auto = auto},
+		}, notes, "set_node")
 	end,
 })
 
@@ -53,16 +83,17 @@ llm.register_tool("set_nodes", {
 	func = function(playername, args)
 		if type(args.nodes) ~= "table" then util.fail("'nodes' must be a list") end
 		if #args.nodes > MAX_LIST then util.fail("too many nodes (max %d)", MAX_LIST) end
-		local list = {}
+		local list, notes = {}, {}
 		for i, n in ipairs(args.nodes) do
-			local name = util.node_name(n.name, "nodes[" .. i .. "].name")
+			local name, param2, auto = rotation.resolve(util.node_name(n.name, "nodes[" .. i .. "].name"), n, notes)
 			list[i] = {
 				pos = util.pos(n.pos or n, "nodes[" .. i .. "]"),
 				name = name,
-				param2 = llm.rotation.param2(name, n),
+				param2 = param2,
+				auto = auto,
 			}
 		end
-		return llm.vm.set_list(playername, list, {label = "set_nodes"})
+		return set_list_attached(playername, list, notes, "set_nodes")
 	end,
 })
 
@@ -81,16 +112,16 @@ llm.register_tool("fill_area", {
 	},
 	func = function(playername, args)
 		local p1, p2 = box_args(args)
-		local name = util.node_name(args.name)
-		local param2 = llm.rotation.param2(name, args)
+		local notes = {}
+		local name, param2 = rotation.resolve(util.node_name(args.name), args, notes)
 		local minp, maxp = vector.sort(p1, p2)
 		local hollow = args.hollow == true
-		return llm.vm.write(playername, minp, maxp, function(x, y, z)
+		return with_notes(llm.vm.write(playername, minp, maxp, function(x, y, z)
 			if hollow and x > minp.x and x < maxp.x and y > minp.y and y < maxp.y and z > minp.z and z < maxp.z then
 				return nil
 			end
 			return name, param2
-		end, {label = "fill_area"})
+		end, {label = "fill_area"}), notes)
 	end,
 })
 
@@ -134,7 +165,8 @@ llm.register_tool("build_layers", {
 	description = "Build a structure from an ASCII blueprint. 'layers' is a list of horizontal layers from bottom "
 		.. "(y = origin.y) upwards; each layer is a list of row strings, row i is z = origin.z + i - 1, "
 		.. "character j is x = origin.x + j - 1. 'palette' maps single characters to node names "
-		.. "(or an object {name, facing, upside_down, axis, attach, param2} for oriented nodes like stairs). "
+		.. "(or an object {name, climbs, upside_down, along, facing, axis, attach, param2} for oriented nodes: "
+		.. "stairs climbs, gates/panes along, torches attach). "
 		.. "'.' and ' ' leave the node unchanged; map a character to 'air' to clear.",
 	parameters = {
 		type = "object",
@@ -161,16 +193,16 @@ llm.register_tool("build_layers", {
 		if type(args.palette) ~= "table" then util.fail("'palette' must be an object") end
 		if type(args.layers) ~= "table" or #args.layers == 0 then util.fail("'layers' must be a non-empty list") end
 
-		local palette = {}
+		local palette, notes = {}, {}
 		for ch, v in pairs(args.palette) do
 			if type(ch) ~= "string" or #ch ~= 1 then util.fail("palette keys must be single characters") end
 			if type(v) == "table" then
 				local name = util.node_name(v.name or v[1], "palette['" .. ch .. "']")
-				local spec = {param2 = v.param2 or v[2], facing = v.facing, upside_down = v.upside_down,
-					axis = v.axis, attach = v.attach}
-				palette[ch] = {name, llm.rotation.param2(name, spec)}
+				local spec = {param2 = v.param2 or v[2], facing = v.facing, climbs = v.climbs, along = v.along,
+					upside_down = v.upside_down, axis = v.axis, attach = v.attach}
+				palette[ch] = {rotation.resolve(name, spec, notes)}
 			else
-				palette[ch] = {util.node_name(v), 0}
+				palette[ch] = {rotation.resolve(util.node_name(v), {}, notes)}
 			end
 		end
 
@@ -197,14 +229,50 @@ llm.register_tool("build_layers", {
 		end
 
 		local maxp = vector.new(origin.x + width - 1, origin.y + #args.layers - 1, origin.z + depth - 1)
-		return llm.vm.write(playername, origin, maxp, function(x, y, z)
-			local row = args.layers[y - origin.y + 1][z - origin.z + 1]
-			if not row then return nil end
-			local entry = palette[row:sub(x - origin.x + 1, x - origin.x + 1)]
+		local function entry_at(x, y, z)
+			local row = args.layers[y - origin.y + 1] and args.layers[y - origin.y + 1][z - origin.z + 1]
+			return row and palette[row:sub(x - origin.x + 1, x - origin.x + 1)]
+		end
+
+		-- torches, signs, ladders: pick or check their support against the blueprint and the world
+		local wallmounted = {}
+		for _, e in pairs(palette) do
+			if rotation.is_wallmounted(e[1]) then wallmounted[e] = true end
+		end
+		local override, warnings = {}, nil
+		if next(wallmounted) then
+			local list = {}
+			for y = origin.y, maxp.y do
+				for z = origin.z, maxp.z do
+					for x = origin.x, maxp.x do
+						local e = entry_at(x, y, z)
+						if e and wallmounted[e] then
+							list[#list + 1] = {pos = vector.new(x, y, z), name = e[1], param2 = e[2], auto = e[3]}
+						end
+					end
+				end
+			end
+			core.load_area(vector.subtract(origin, 1), vector.add(maxp, 1))
+			warnings = rotation.fix_attachments(list, function(pos)
+				local e = entry_at(pos.x, pos.y, pos.z)
+				if e then return e[1] end
+				local node = core.get_node_or_nil(pos)
+				return node and node.name
+			end)
+			for _, n in ipairs(list) do
+				override[core.hash_node_position(n.pos)] = {n.name, n.param2}
+			end
+		end
+
+		local has_override = next(override) ~= nil
+		local res = with_notes(llm.vm.write(playername, origin, maxp, function(x, y, z)
+			local entry = has_override and override[core.hash_node_position(vector.new(x, y, z))] or entry_at(x, y, z)
 			if entry then
 				return entry[1], entry[2]
 			end
-		end, {label = "build_layers"})
+		end, {label = "build_layers"}), notes)
+		res.warnings = warnings
+		return res
 	end,
 })
 

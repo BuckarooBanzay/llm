@@ -138,8 +138,8 @@ llm.register_tool("line", {
 	},
 	func = function(playername, args)
 		local p1, p2 = util.pos(args.pos1, "pos1"), util.pos(args.pos2, "pos2")
-		local name = util.node_name(args.name)
-		local param2 = llm.rotation.param2(name, args)
+		local notes = {}
+		local name, param2 = llm.rotation.resolve(util.node_name(args.name), args, notes)
 		local t = util.int(args.thickness, "thickness", 1, 1, 9)
 		local lo, hi = -math.floor((t - 1) / 2), math.ceil((t - 1) / 2)
 		local set, list = {}, {}
@@ -160,7 +160,9 @@ llm.register_tool("line", {
 		if #list > llm.config().max_volume then
 			util.fail("line too long (%d nodes)", #list)
 		end
-		return llm.vm.set_list(playername, list, {label = "line"})
+		local res = llm.vm.set_list(playername, list, {label = "line"})
+		res.notes = llm.rotation.notes_list(notes)
+		return res
 	end,
 })
 

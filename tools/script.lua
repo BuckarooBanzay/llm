@@ -87,24 +87,28 @@ local function make_env(ctx)
 		return res
 	end
 
-	-- param2 argument: number, facing string ("north") or table {facing, upside_down, axis, attach, param2}
+	-- param2 argument: number, facing string ("north") or table {facing, climbs, along, upside_down, axis,
+	-- attach, param2}. Returns name (torches: wall/ceiling variant), param2, auto (attachment still to pick)
 	local function p2arg(v, name)
-		if v == nil then return 0 end
-		if type(v) == "string" and not tonumber(v) then
-			v = {facing = v}
+		local spec
+		if v == nil then
+			spec = {}
+		elseif type(v) == "string" and not tonumber(v) then
+			spec = {facing = v}
+		elseif type(v) == "table" then
+			spec = v
+		else
+			local n = num(v, "param2")
+			if n < 0 or n > 255 then error("'param2' must be 0..255", 3) end
+			spec = {param2 = n}
 		end
-		if type(v) == "table" then
-			local ok, res = pcall(llm.rotation.param2, name, v)
-			if not ok then error(res, 3) end
-			return res
-		end
-		local n = num(v, "param2")
-		if n < 0 or n > 255 then error("'param2' must be 0..255", 3) end
-		return n
+		local ok, n2, p2, auto = pcall(llm.rotation.resolve, name, spec, ctx.notes)
+		if not ok then error(n2, 3) end
+		return n2, p2, auto
 	end
 
 	-- world coordinates, validated name
-	local function plot(x, y, z, name, param2)
+	local function plot(x, y, z, name, param2, auto)
 		local h = hash(x, y, z)
 		if ctx.names[h] == nil then
 			ctx.count = ctx.count + 1
@@ -121,15 +125,15 @@ local function make_env(ctx)
 		end
 		ctx.names[h] = name
 		ctx.param2[h] = param2
+		ctx.auto[h] = auto
 	end
 
 	function env.set(x, y, z, name, param2)
 		x, y, z = coord(x, y, z)
-		name = resolve(name)
-		plot(x, y, z, name, p2arg(param2, name))
+		plot(x, y, z, p2arg(param2, resolve(name)))
 	end
 
-	local function fill(x1, y1, z1, x2, y2, z2, name, param2, mode)
+	local function fill(x1, y1, z1, x2, y2, z2, mode, name, param2, auto)
 		for z = z1, z2 do
 			for y = y1, y2 do
 				for x = x1, x2 do
@@ -137,7 +141,7 @@ local function make_env(ctx)
 					if mode == nil
 						or (mode == "walls" and (edge_x or edge_z))
 						or (mode == "box" and (edge_x or edge_z or y == y1 or y == y2)) then
-						plot(x, y, z, name, param2)
+						plot(x, y, z, name, param2, auto)
 					end
 				end
 			end
@@ -146,34 +150,31 @@ local function make_env(ctx)
 
 	function env.fill(x1, y1, z1, x2, y2, z2, name, param2)
 		local ax, ay, az, bx, by, bz = box_coords(x1, y1, z1, x2, y2, z2)
-		name = resolve(name)
-		fill(ax, ay, az, bx, by, bz, name, p2arg(param2, name))
+		fill(ax, ay, az, bx, by, bz, nil, p2arg(param2, resolve(name)))
 	end
 
 	function env.box(x1, y1, z1, x2, y2, z2, name, param2)
 		local ax, ay, az, bx, by, bz = box_coords(x1, y1, z1, x2, y2, z2)
-		name = resolve(name)
-		fill(ax, ay, az, bx, by, bz, name, p2arg(param2, name), "box")
+		fill(ax, ay, az, bx, by, bz, "box", p2arg(param2, resolve(name)))
 	end
 
 	function env.walls(x1, y1, z1, x2, y2, z2, name, param2)
 		local ax, ay, az, bx, by, bz = box_coords(x1, y1, z1, x2, y2, z2)
-		name = resolve(name)
-		fill(ax, ay, az, bx, by, bz, name, p2arg(param2, name), "walls")
+		fill(ax, ay, az, bx, by, bz, "walls", p2arg(param2, resolve(name)))
 	end
 
 	function env.clear(x1, y1, z1, x2, y2, z2)
 		local ax, ay, az, bx, by, bz = box_coords(x1, y1, z1, x2, y2, z2)
-		fill(ax, ay, az, bx, by, bz, "air", 0)
+		fill(ax, ay, az, bx, by, bz, nil, "air", 0)
 	end
 
 	function env.line(x1, y1, z1, x2, y2, z2, name, param2)
 		local ax, ay, az = coord(x1, y1, z1)
 		local bx, by, bz = coord(x2, y2, z2)
-		name = resolve(name)
-		param2 = p2arg(param2, name)
+		local auto
+		name, param2, auto = p2arg(param2, resolve(name))
 		for _, p in ipairs(util.bresenham(vector.new(ax, ay, az), vector.new(bx, by, bz))) do
-			plot(p.x, p.y, p.z, name, param2)
+			plot(p.x, p.y, p.z, name, param2, auto)
 		end
 	end
 
@@ -359,6 +360,30 @@ local function run_sandboxed(fn, ctx)
 	return ok, res
 end
 
+-- Pick supports for torches/signs/ladders placed without orientation and check the others, against the
+-- planned nodes and the world. Returns warnings or nil.
+local function fix_attachments(ctx)
+	local entries = {}
+	for h, name in pairs(ctx.names) do
+		if llm.rotation.is_wallmounted(name) then
+			local x, y, z = unhash(h)
+			entries[#entries + 1] = {pos = vector.new(x, y, z), name = name, param2 = ctx.param2[h], auto = ctx.auto[h], h = h}
+		end
+	end
+	if #entries == 0 then return nil end
+	table.sort(entries, function(a, b) return a.h < b.h end)
+	local warnings = llm.rotation.fix_attachments(entries, function(pos)
+		local name = ctx.names[hash(pos.x, pos.y, pos.z)]
+		if name then return name end
+		local node = core.get_node_or_nil(pos)
+		return node and node.name
+	end)
+	for _, e in ipairs(entries) do
+		ctx.names[e.h], ctx.param2[e.h] = e.name, e.param2
+	end
+	return warnings
+end
+
 -- Write the planned nodes to the world, in mapblock aligned chunks, as one undo step.
 local function commit(playername, ctx)
 	local chunks = {}
@@ -446,8 +471,11 @@ llm.register_tool("build_script", {
 		.. "get(x,y,z) -> name, param2 (planned or existing node); ground(x,z[,y_min,y_max]) -> y of the highest "
 		.. "solid node (default range -32..32, relative), nil if none; exists(name) -> resolved node name or nil "
 		.. "(use for fallbacks); print(...). The optional param2 argument can be a number, a facing string "
-		.. "(\"north\", \"south\", \"east\", \"west\", \"up\", \"down\": direction the node's front faces; a stair "
-		.. "facing south climbs toward north) or a table {facing=, upside_down=true, axis=\"x\", attach=\"down\"}. "
+		.. "(\"north\", \"south\", \"east\", \"west\", \"up\", \"down\": direction the node's front faces) or a table: "
+		.. "stairs {climbs=\"north\"} (direction you walk going up, upside_down=true for ceiling stairs), fence gates/"
+		.. "panes {along=\"x\"} (x = east-west line, z = north-south), logs {axis=\"x\"}, torches/signs/ladders "
+		.. "{attach=\"north\"} (direction of the solid node they hang on, down = floor; leave out param2 to pick one "
+		.. "automatically; wall/ceiling torch nodes are chosen for you). Fences and walls need no param2. "
 		.. "Variables: origin (world position), player (player position "
 		.. "relative to origin). Standard: math, string, table, pairs, ipairs, tostring, tonumber, type, error. "
 		.. "Later calls overwrite earlier ones at the same position. Nothing is built if the script fails; "
@@ -479,7 +507,7 @@ llm.register_tool("build_script", {
 			origin = args.origin ~= nil and util.pos(args.origin, "origin") or vector.new(0, 0, 0),
 			player_pos = player and vector.round(player:get_pos()),
 			max_nodes = cfg.script_max_nodes,
-			names = {}, param2 = {}, resolved = {}, count = 0,
+			names = {}, param2 = {}, auto = {}, notes = {}, resolved = {}, count = 0,
 			bounds = {minx = math.huge, miny = math.huge, minz = math.huge,
 				maxx = -math.huge, maxy = -math.huge, maxz = -math.huge},
 			output = {}, outlen = 0,
@@ -506,6 +534,7 @@ llm.register_tool("build_script", {
 			return result
 		end
 
+		local warnings = fix_attachments(ctx)
 		local b = ctx.bounds
 		local res = commit(playername, ctx)
 		result.planned = ctx.count
@@ -514,6 +543,8 @@ llm.register_tool("build_script", {
 		result.maxp = {x = b.maxx, y = b.maxy, z = b.maxz}
 		result.skipped_protected = res.skipped_protected
 		result.skipped_unloaded = res.skipped_unloaded
+		result.warnings = warnings
+		result.notes = llm.rotation.notes_list(ctx.notes)
 		return result
 	end,
 })
