@@ -10,6 +10,13 @@ Chat with an OpenAI-compatible LLM inside Luanti. The model can inspect and buil
 * Running sessions are shown in the HUD (step, current tool, elapsed time), also with the window closed. When a session
   finishes while the window is closed, the result is sent to the chat (and `llm.notify_sound` is played, if set).
 
+## Example prompts
+
+* `create a simple cottage here`
+* `build a bridge from here to the island in the south`
+* `build a 20 nodes deep well`
+* `build a 10 story skyscraper with a garden on the roof`
+
 ## Setup
 
 Add the mod to the HTTP whitelist in `minetest.conf`:
