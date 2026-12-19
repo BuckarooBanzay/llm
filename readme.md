@@ -127,7 +127,9 @@ Admin: `run_lua` runs arbitrary, **unsandboxed** Lua code. It is only offered to
 
 ## Skills
 
-Skills are short guides for one kind of build (built in: `house`, `tower`). The system prompt lists only their names
+Skills are short guides for one kind of build. Built in: `house`, `tower`, `bridge_road` (roads, paths, bridges),
+`terrain` (levelling, ponds, hills, gardens), `interior` (furnishing rooms) and `mesecons` (circuits; only with
+mesecons installed). The system prompt lists only their names
 and descriptions, so it stays the same and cacheable; the model reads a skill's text with the `load_skill` tool when a
 task matches. A skill stays loaded for the whole chat: when the history is trimmed (`llm.max_history`), skills loaded
 in the dropped messages are added to the system prompt instead.
@@ -163,7 +165,8 @@ A skill can add functions to `build_script`: a ```` ```lua helpers ```` block in
 `llm.register_skill`) runs in the same sandbox before the model's code in every `build_script` of a chat in which
 the skill is loaded, under the same limits. Its global functions, with the `--` comment lines directly above them,
 are listed at the end of the skill text, so the model knows their arguments. The built-in skills add
-`foundation` and `windows` (house) and `wall_stair`, `battlements` and `round_battlements` (tower):
+`foundation` and `windows` (house), `wall_stair`, `battlements` and `round_battlements` (tower), `road` and
+`bridge` (bridge_road) and `flatten`, `pond` and `scatter` (terrain):
 
 ````markdown
 ```lua helpers
