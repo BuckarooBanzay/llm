@@ -82,7 +82,12 @@ local function make_env(ctx)
 		local r = ctx.resolved[name]
 		if r then return r end
 		local ok, res = pcall(util.build_node, name)
-		if not ok then error(res, 3) end
+		if not ok then
+			if tostring(res):find("place_item", 1, true) then
+				res = res .. " (in a script: place(x, y, z, item, facing))"
+			end
+			error(res, 3)
+		end
 		ctx.resolved[name] = res
 		return res
 	end
@@ -146,6 +151,26 @@ local function make_env(ctx)
 				end
 			end
 		end
+	end
+
+	-- doors, beds and other multi-node items: placed through place_item after all nodes are written; the
+	-- position is planned as air so the item has room
+	function env.place(x, y, z, item, facing)
+		x, y, z = coord(x, y, z)
+		local ok, name = pcall(llm.place.item_name, item, "item")
+		if not ok then
+			error(tostring(name):gsub("with place_item %(name=(.-)%)", "with place(x, y, z, \"%1\", facing)"), 2)
+		end
+		if facing ~= nil then
+			local ok2, f = pcall(llm.rotation.parse_dir_name, facing, "facing")
+			if not ok2 then error(f, 2) end
+			facing = f
+		end
+		if #ctx.items >= llm.place.MAX_ITEMS then
+			error(("too many place() calls (max %d per script)"):format(llm.place.MAX_ITEMS), 2)
+		end
+		plot(x, y, z, "air", 0)
+		ctx.items[#ctx.items + 1] = {pos = vector.new(x, y, z), name = name, facing = facing}
 	end
 
 	function env.fill(x1, y1, z1, x2, y2, z2, name, param2)
@@ -430,19 +455,39 @@ local function commit(playername, ctx)
 			if name then return name, param2[h] end
 		end, {undo = entry, no_limit = true, tracker = tracker})
 		res.changed = res.changed + r.changed
+		if r.warnings then llm.rotation.add_warnings(res, r.warnings) end
 		protected = protected + (r.skipped_protected or 0)
 		unloaded = unloaded + (r.skipped_unloaded or 0)
 	end
-	if res.changed > 0 then
-		llm.undo.commit(entry)
-	end
-
 	for _, pos in ipairs(construct) do
 		local name = core.get_node(pos).name
 		if name == names[hash(pos.x, pos.y, pos.z)] then
 			core.registered_nodes[name].on_construct(pos)
 		end
 	end
+
+	-- multi-node items last, in script order, once their walls and floors exist
+	if #ctx.items > 0 then
+		local player = util.get_player(playername)
+		local list = {}
+		for i, it in ipairs(ctx.items) do
+			list[i] = llm.place.entry(player, it.pos, it.name, it.facing)
+		end
+		local results, ok_count = llm.place.place_list(playername, list, entry)
+		local items = {placed = ok_count}
+		for _, r in ipairs(results) do
+			local where = ("%s at (%d,%d,%d) facing %s"):format(r.item, r.pos.x, r.pos.y, r.pos.z, r.facing)
+			if r.error then
+				items.failed = items.failed or {}
+				items.failed[#items.failed + 1] = where .. ": " .. r.error
+			else
+				items.ok = items.ok or {}
+				items.ok[#items.ok + 1] = where
+			end
+		end
+		res.items = items
+	end
+	llm.undo.commit(entry)
 
 	if protected > 0 then res.skipped_protected = protected end
 	if unloaded > 0 then res.skipped_unloaded = unloaded end
@@ -471,6 +516,9 @@ llm.register_tool("build_script", {
 		.. "box(x1,y1,z1,x2,y2,z2,node[,param2]) hollow shell; walls(x1,y1,z1,x2,y2,z2,node[,param2]) 4 sides, "
 		.. "no floor/ceiling; clear(x1,y1,z1,x2,y2,z2) set air; line(x1,y1,z1,x2,y2,z2,node[,param2]); "
 		.. "sphere(cx,cy,cz,r,node[,hollow]); cylinder(x,y,z,r,height,node[,hollow]) vertical, from y upwards; "
+		.. "place(x,y,z,item[,facing]) doors, beds and other multi-node items (e.g. doors:door_wood) with the "
+		.. "item's own placement, after all nodes are written (keep the space they need free: doors 2 high); "
+		.. "facing = the side you walk in from (doors) or the foot end (beds); "
 		.. "get(x,y,z) -> name, param2 (planned or existing node); ground(x,z[,y_min,y_max]) -> y of the highest "
 		.. "solid node (default range -32..32, relative), nil if none; exists(name) -> resolved node name or nil "
 		.. "(use for fallbacks); print(...). The optional param2 argument can be a number, a facing string "
@@ -510,7 +558,7 @@ llm.register_tool("build_script", {
 			origin = args.origin ~= nil and util.pos(args.origin, "origin") or vector.new(0, 0, 0),
 			player_pos = player and vector.round(player:get_pos()),
 			max_nodes = cfg.script_max_nodes,
-			names = {}, param2 = {}, auto = {}, notes = {}, resolved = {}, count = 0,
+			names = {}, param2 = {}, auto = {}, notes = {}, resolved = {}, items = {}, count = 0,
 			bounds = {minx = math.huge, miny = math.huge, minz = math.huge,
 				maxx = -math.huge, maxy = -math.huge, maxz = -math.huge},
 			output = {}, outlen = 0,
@@ -546,6 +594,7 @@ llm.register_tool("build_script", {
 		result.maxp = {x = b.maxx, y = b.maxy, z = b.maxz}
 		result.skipped_protected = res.skipped_protected
 		result.skipped_unloaded = res.skipped_unloaded
+		result.items = res.items
 		result.oriented = res.oriented
 		result.warnings = warnings
 		llm.rotation.add_warnings(result, res.warnings)

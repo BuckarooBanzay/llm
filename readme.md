@@ -75,7 +75,10 @@ player whose look direction follows `facing` (the side a player stands on to pla
 from, for beds the foot end). All parts, variants (double door wings) and metadata (door state, owner) are set by the
 item's mod, and the result is undoable. `set_node` and `set_nodes` hand such items (e.g. `doors:door_wood`,
 `beds:bed`) to `place_item` automatically. The other build tools and `build_script` refuse them, and refuse their
-parts (`doors:door_wood_a`, `doors:hidden`, `beds:bed_top`) with a pointer to the item to place instead.
+parts (`doors:door_wood_a`, `doors:hidden`, `beds:bed_top`) with a pointer to the item to place instead. In
+`build_script`, `place(x, y, z, item, facing)` plans such an item; it is placed after all nodes are written, in the
+same undo step. When a build overwrites one half of a door or bed (VoxelManip writes run no `on_destruct`), the half
+left next to it is removed in the same undo step and reported as a warning.
 
 Orientation: `set_node`, `set_nodes`, `fill_area`, `line`, `build_layers` palette entries and `build_script` accept
 `facing` (north/south/east/west/up/down: the direction the node's front faces, as if placed by hand), `climbs`

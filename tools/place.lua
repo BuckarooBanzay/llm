@@ -211,6 +211,99 @@ local function place_one(playername, player, entry, pos, name, def, facing)
 	return res
 end
 
+place.MAX_ITEMS = MAX_ITEMS
+place.item_name = placeable_name
+
+---------------------------------------------------------------------------------------------------
+-- orphans: halves of doors and beds whose other half was overwritten (VoxelManip writes run no
+-- on_destruct, and core.set_node over doors:hidden leaves the door below)
+
+local kinds -- node name -> "door" | "hidden" | "bed_bottom" | "bed_top"
+local kind_cids
+local function orphan_kinds()
+	if kinds then return kinds end
+	kinds, kind_cids = {}, {}
+	local doors_api = rawget(_G, "doors")
+	local registered_doors = type(doors_api) == "table" and doors_api.registered_doors or {}
+	for name, def in pairs(core.registered_nodes) do
+		local bed = def.mod_origin == "beds" and (def.groups or {}).bed or 0
+		if registered_doors[name] then
+			kinds[name] = "door"
+		elseif name == "doors:hidden" then
+			kinds[name] = "hidden"
+		elseif bed == 1 then
+			kinds[name] = "bed_bottom"
+		elseif bed == 2 then
+			kinds[name] = "bed_top"
+		end
+	end
+	for name in pairs(kinds) do kind_cids[core.get_content_id(name)] = true end
+	return kinds
+end
+
+-- content ids of nodes that have a partner half (for the writers to notice when they overwrite one)
+function place.part_cids()
+	orphan_kinds()
+	return kind_cids
+end
+
+local function kind_at(pos)
+	return kinds[core.get_node(pos).name]
+end
+
+local function is_orphan(pos, node)
+	local kind = kinds[node.name]
+	if kind == "door" then
+		return kind_at(vector.offset(pos, 0, 1, 0)) ~= "hidden"
+	elseif kind == "hidden" then
+		return kind_at(vector.offset(pos, 0, -1, 0)) ~= "door"
+	elseif kind == "bed_bottom" then
+		return kind_at(vector.add(pos, core.facedir_to_dir(node.param2))) ~= "bed_top"
+	elseif kind == "bed_top" then
+		return kind_at(vector.subtract(pos, core.facedir_to_dir(node.param2))) ~= "bed_bottom"
+	end
+	return false
+end
+
+local NEIGHBOURS = {
+	vector.new(0, 1, 0), vector.new(0, -1, 0), vector.new(1, 0, 0),
+	vector.new(-1, 0, 0), vector.new(0, 0, 1), vector.new(0, 0, -1),
+}
+
+-- After positions that held a door/bed half were overwritten: remove the halves left next to them (into
+-- the undo entry). Returns a list of warnings or nil.
+function place.fix_orphans(playername, positions, entry)
+	orphan_kinds()
+	local warnings, more, checked = {}, 0, {}
+	local function warn(msg)
+		if #warnings < 8 then warnings[#warnings + 1] = msg else more = more + 1 end
+	end
+	for _, p in ipairs(positions) do
+		for _, off in ipairs(NEIGHBOURS) do
+			local c = vector.add(p, off)
+			local h = core.hash_node_position(c)
+			if not checked[h] then
+				checked[h] = true
+				local node = core.get_node(c)
+				if kinds[node.name] and is_orphan(c, node) then
+					local where = ("(%d,%d,%d)"):format(c.x, c.y, c.z)
+					if core.is_protected(c, playername) then
+						warn(("%s at %s lost its other half but is protected, it was left"):format(node.name, where))
+					else
+						entry:add_node(c)
+						core.swap_node(c, {name = "air"})
+						core.get_meta(c):from_table(nil)
+						warn(("removed %s at %s: its other half was overwritten (place the whole item again with "
+							.. "place_item if it should stay)"):format(node.name, where))
+					end
+				end
+			end
+		end
+	end
+	if more > 0 then warnings[#warnings + 1] = ("... and %d more"):format(more) end
+	return #warnings > 0 and warnings or nil
+end
+
 -- validated placement {pos, name, def, facing} (facing defaults to the player's side)
 function place.entry(player, pos, name, facing, argname)
 	argname = argname or "item"
@@ -220,16 +313,17 @@ function place.entry(player, pos, name, facing, argname)
 	return {pos = pos, name = name, def = def, facing = facing}
 end
 
--- place validated entries in order, as one undo step; returns the per-item results and the success count
-function place.place_list(playername, list)
+-- place validated entries in order, as one undo step (or into the given undo entry, which the caller
+-- commits); returns the per-item results and the success count
+function place.place_list(playername, list, undo_entry)
 	local player = util.get_player(playername)
-	local entry = llm.undo.begin(playername, "place_item")
+	local entry = undo_entry or llm.undo.begin(playername, "place_item")
 	local results, ok_count = {}, 0
 	for i, it in ipairs(list) do
 		results[i] = place_one(playername, player, entry, it.pos, it.name, it.def, it.facing)
 		if not results[i].error then ok_count = ok_count + 1 end
 	end
-	llm.undo.commit(entry)
+	if not undo_entry then llm.undo.commit(entry) end
 	return results, ok_count
 end
 

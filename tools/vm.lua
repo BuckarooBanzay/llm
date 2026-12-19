@@ -44,6 +44,8 @@ function vm.write(playername, p1, p2, fn, opts)
 
 	local changed, protected, unloaded = 0, 0, 0
 	local pos = vector.new(0, 0, 0)
+	-- overwritten door/bed halves, to clean up their other half afterwards
+	local part_cids, overwritten = llm.place.part_cids(), {}
 	for z = minp.z, maxp.z do
 		for y = minp.y, maxp.y do
 			local vi = area:index(minp.x, y, z)
@@ -62,6 +64,9 @@ function vm.write(playername, p1, p2, fn, opts)
 								protected = protected + 1
 								placed = false
 							else
+								if part_cids[data[vi]] and data[vi] ~= cid then
+									overwritten[#overwritten + 1] = vector.new(x, y, z)
+								end
 								data[vi] = cid
 								param2[vi] = np2
 								changed = changed + 1
@@ -75,11 +80,13 @@ function vm.write(playername, p1, p2, fn, opts)
 		end
 	end
 
+	local orphan_warnings
 	if changed > 0 then
 		manip:set_data(data)
 		manip:set_param2_data(param2)
 		manip:write_to_map(true)
 		manip:update_liquids()
+		orphan_warnings = #overwritten > 0 and llm.place.fix_orphans(playername, overwritten, entry)
 		if not opts.undo then
 			llm.undo.commit(entry)
 		end
@@ -88,6 +95,7 @@ function vm.write(playername, p1, p2, fn, opts)
 	local res = {changed = changed, minp = util.pos_table(minp), maxp = util.pos_table(maxp)}
 	if protected > 0 then res.skipped_protected = protected end
 	if unloaded > 0 then res.skipped_unloaded = unloaded end
+	if orphan_warnings then llm.rotation.add_warnings(res, orphan_warnings) end
 	if not opts.tracker then tracker:finish(res) end
 	return res
 end
@@ -98,6 +106,7 @@ function vm.set_list(playername, list, opts)
 	local entry = opts.undo or llm.undo.begin(playername, opts.label)
 	local tracker = opts.tracker or llm.rotation.tracker()
 	local changed, protected, unloaded = 0, 0, 0
+	local part_cids, overwritten = llm.place.part_cids(), {}
 	for _, n in ipairs(list) do
 		local name = util.node_name(n.name)
 		local cur = core.get_node(n.pos)
@@ -108,16 +117,21 @@ function vm.set_list(playername, list, opts)
 		else
 			if cur.name ~= name or cur.param2 ~= (n.param2 or 0) then
 				entry:add_node(n.pos)
+				if cur.name ~= name and part_cids[core.get_content_id(cur.name)] then
+					overwritten[#overwritten + 1] = n.pos
+				end
 				core.set_node(n.pos, {name = name, param2 = n.param2 or 0})
 				changed = changed + 1
 			end
 			tracker:add(name, n.param2 or 0, n.pos.x, n.pos.y, n.pos.z)
 		end
 	end
+	local orphan_warnings = #overwritten > 0 and llm.place.fix_orphans(playername, overwritten, entry)
 	if not opts.undo then
 		llm.undo.commit(entry)
 	end
 	local res = {changed = changed}
+	if orphan_warnings then llm.rotation.add_warnings(res, orphan_warnings) end
 	if protected > 0 then res.skipped_protected = protected end
 	if unloaded > 0 then res.skipped_unloaded = unloaded end
 	if not opts.tracker then tracker:finish(res) end
