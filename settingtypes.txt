@@ -21,7 +21,7 @@ llm.temperature (Temperature) float -1 -1 2
 # Which values are accepted depends on the model. Empty = not sent (server default).
 llm.reasoning_effort (Reasoning effort) string
 
-# Additional instructions appended to the built-in system prompt
+# Additional instructions added to the built-in system prompt (before its reply-format rules)
 llm.system_prompt (Additional system prompt) string
 
 # HTTP request timeout in seconds

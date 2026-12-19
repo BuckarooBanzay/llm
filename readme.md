@@ -28,7 +28,7 @@ Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
 | `llm.max_tokens` | 0 | 0 = server default |
 | `llm.temperature` | -1 | -1 = server default |
 | `llm.reasoning_effort` | | `reasoning_effort` for reasoning models (e.g. `low`, `high`, `max`; the accepted values depend on the model), empty = not sent |
-| `llm.system_prompt` | | Extra instructions appended to the system prompt |
+| `llm.system_prompt` | | Extra instructions added to the system prompt (before its reply-format rules) |
 | `llm.timeout` | 300 | HTTP timeout in seconds |
 | `llm.max_volume` | 32768 | Maximum number of nodes per build call |
 | `llm.max_history` | 100 | Maximum history messages sent per request |
@@ -42,6 +42,10 @@ Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
 
 For `opencode.ai` endpoints the `x-opencode-session: {session}` header is sent automatically (unless `llm.extra_headers` sets it).
 Models included in an OpenCode Go subscription use `https://opencode.ai/inference/go/openai/v1`; `https://opencode.ai/inference/openai/v1` is billed from the account balance.
+
+The system prompt stays the same between requests, so providers with prompt caching can reuse it. The player's
+position, facing and pointed node are added to each chat message as a `[context: ...]` line when it is sent (stored
+with the message, not shown in the chat window).
 
 Reasoning models that return `reasoning_content` (e.g. DeepSeek) get it sent back with their tool calls, as they require.
 

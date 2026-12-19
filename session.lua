@@ -78,41 +78,121 @@ function session.close(playername, index)
 	session.save(playername)
 end
 
+-- The system prompt is kept stable (no player position etc.) so providers with prompt caching can reuse
+-- the request prefix; changing state goes into the [context: ...] line of each user message instead.
 local function system_prompt(playername)
 	local cfg = llm.config()
-	local lines = {
-		"You are a helpful building assistant inside the voxel game Luanti (formerly Minetest), "
-			.. "chatting with the player '" .. playername .. "' through a small in-game chat window.",
-		"Coordinates: x = east, z = north, y = up. Every node (block) is a 1x1x1 cube at integer coordinates. "
-			.. "A player's position is their feet; the node they stand on is at y - 1.",
-	}
-	local player = core.get_player_by_name(playername)
-	if player then
-		lines[#lines + 1] = ("The player is at %s and facing %s."):format(
-			core.pos_to_string(vector.round(player:get_pos())), util.cardinal(player:get_look_dir()))
-	end
 	local game = core.get_game_info and core.get_game_info()
-	if game then
-		lines[#lines + 1] = "Game: " .. (game.title or game.id) .. "."
+	local game_name = game and (game.title or game.id) or "unknown"
+	local vision = cfg.vision and core.get_modpath("isogen") ~= nil
+	local has_tool = function(name)
+		local def = llm.tools[name]
+		return def and (not def.privs or core.check_player_privs(playername, def.privs))
 	end
-	lines[#lines + 1] = "Use the tools to inspect and change the world. Node names differ between games: "
-		.. "always look them up with search_items or list_nodes before building, never guess; "
-		.. "suggest_palette lists the building materials with matching stairs, slabs, glass and lights. "
-		.. "Prefer the bulk tools (fill_area, walls, roof, build_layers, shapes) over many single set_node calls; "
-			.. "for anything larger or with repetition (houses, towers, patterns) write a build_script. "
-			.. "Orientation (instead of raw param2): stairs climbs = direction you walk going up (+ upside_down); "
-			.. "fence gates/panes along = x or z, the fence line; torches/signs/ladders attach = direction of the solid "
-			.. "node they hang on (down = floor; wall/ceiling torch nodes are picked for you); logs axis; chests and "
-			.. "furnaces facing = their front; fences and walls connect by themselves and need nothing. "
-			.. "Build results list what was placed in which orientation ('oriented') and warn about stairs and "
-			.. "furniture that look backwards: check them and fix what is wrong. "
-		.. "Build next to the player (not on top of them) unless told otherwise. "
-		.. "After building something larger, look at it with render_view and fix what is wrong. "
-		.. "Every change can be reverted with the undo tool. Keep answers short."
+
+	local L = {}
+	local function add_line(s) L[#L + 1] = s end
+
+	add_line("You are a building assistant inside the voxel game Luanti (formerly Minetest), talking to the player '"
+		.. playername .. "' in a small in-game chat window. Game: " .. game_name .. ".")
+
+	add_line("")
+	add_line("# World")
+	add_line("- x = east, z = north (negative z = south), y = up. Nodes are 1x1x1 cubes at integer coordinates.")
+	add_line("- A player's position is their feet; the ground they stand on is at y - 1.")
+	add_line("- Area corners (pos1/pos2) are inclusive. At most " .. cfg.max_volume
+		.. " nodes per build call: split larger jobs or use build_script.")
+	add_line("- Each user message starts with a [context: ...] line with the player's position, facing and pointed "
+		.. "node at the time it was sent. Use the latest one; call get_player_info if you need it fresh.")
+
+	add_line("")
+	add_line("# How to work")
+	add_line("1. Look first: get_surface_height/get_heightmap for the terrain, get_area/find_nodes for what is "
+		.. "already there.")
+	add_line("2. Materials: node names differ between games, never guess them. Use suggest_palette (materials with "
+		.. "matching stairs, slabs, glass and lights) or search_items/list_nodes.")
+	add_line("3. Build bottom-up: foundation on the real terrain (fill gaps below, clear plants and trees in the "
+		.. "footprint), then walls, floors, roof, then doors, windows, lights and interior.")
+	add_line("4. Tools: prefer the bulk tools (fill_area, walls, roof, build_layers, shapes) over many single "
+		.. "set_node calls; write a build_script for anything large or repetitive (houses, towers, patterns).")
+	if vision then
+		add_line("5. Check: read the tool results ('oriented', warnings) and fix what is wrong. After larger builds, "
+			.. "look at them with render_view (images, also isometric) and fix what is wrong.")
+	else
+		add_line("5. Check: read the tool results ('oriented', warnings) and fix what is wrong. After larger builds, "
+			.. "look at them with render_view (text grids only, images are disabled) and fix what is wrong.")
+	end
+
+	add_line("")
+	add_line("# Building sense")
+	add_line("- Build next to the player, not on or inside them, and never over existing builds unless asked.")
+	add_line("- Rooms: at least 3 nodes headroom, doors 1 wide and 2 high with a way in, windows on each wall, "
+		.. "a light about every 6 nodes.")
+	add_line("- Use 2-3 contrasting materials (foundation, walls, trim/corners); avoid flat featureless walls. "
+		.. "Roofs overhang by 1.")
+	add_line("- Vague requests: choose sensible defaults and build, don't ask. Ask first only before huge "
+		.. "(more than about 10000 nodes) or destructive changes.")
+
+	add_line("")
+	add_line("# Orientation (use these instead of raw param2)")
+	add_line("- stairs: climbs = the direction you walk going up (+ upside_down)")
+	add_line("- fence gates, panes: along = x or z (the line they run along)")
+	add_line("- torches, signs, ladders: attach = direction of the solid node they hang on (down = floor; wall and "
+		.. "ceiling torch nodes are picked for you)")
+	add_line("- logs: axis. chests, furnaces: facing = their front. Fences and walls connect by themselves.")
+	add_line("- Build results list placed orientations as 'oriented' and warn about stairs and furniture that look "
+		.. "backwards: check them and fix what is wrong.")
+
+	local extras = {}
+	if has_tool("get_worldedit_region") then
+		extras[#extras + 1] = "- When the player refers to 'the region' or 'the selection', read it with "
+			.. "get_worldedit_region."
+	end
+	if has_tool("run_lua") then
+		extras[#extras + 1] = "- run_lua is unsandboxed: use it only when no other tool can do the job; its direct "
+			.. "core.* calls cannot be undone."
+	end
+	if #extras > 0 then
+		add_line("")
+		add_line("# Extras")
+		for _, e in ipairs(extras) do add_line(e) end
+	end
+
+	add_line("")
+	add_line("# Errors and undo")
+	add_line("- Protected area: choose another spot or tell the player. 'area too large': split the job.")
+	add_line("- undo reverts the player's last build step (shared with their other chats). Only undo your own "
+		.. "mistakes, and say so.")
+
 	if cfg.system_prompt ~= "" then
-		lines[#lines + 1] = cfg.system_prompt
+		add_line("")
+		add_line("# Server instructions")
+		add_line(cfg.system_prompt)
 	end
-	return table.concat(lines, "\n")
+
+	add_line("")
+	add_line("# Replies")
+	add_line("Plain text, 1-3 short sentences: say what you built and where (coordinates). No long lists. "
+		.. "Only **bold** and `code` are rendered.")
+	return table.concat(L, "\n")
+end
+
+-- one line describing the player's current situation, stored with each user message
+local function player_context(playername)
+	local player = core.get_player_by_name(playername)
+	if not player then return nil end
+	local parts = {
+		"player at " .. core.pos_to_string(vector.round(player:get_pos())),
+		"facing " .. util.cardinal(player:get_look_dir()),
+	}
+	local pointed_tool = llm.tools.get_pointed_node
+	if pointed_tool then
+		local ok, info = pcall(pointed_tool.func, playername, {range = 20})
+		if ok and type(info) == "table" and info.name and info.pos then
+			parts[#parts + 1] = ("pointing at %s %s"):format(info.name, core.pos_to_string(info.pos))
+		end
+	end
+	return "[context: " .. table.concat(parts, ", ") .. "]"
 end
 
 -- the messages sent to the API: system prompt + (trimmed) history
@@ -180,6 +260,9 @@ local function request_messages(playername, s)
 				out[#out + 1] = {role = "user", content = content}
 			end
 			i = j
+		elseif m.role == "user" and m.context then
+			out[#out + 1] = {role = "user", content = m.context .. "\n" .. (m.content or "")}
+			i = i + 1
 		elseif m.role ~= "tool" then
 			out[#out + 1] = {role = m.role, content = m.content or ""}
 			i = i + 1
@@ -325,7 +408,7 @@ function session.send(playername, s, text)
 	if #s.messages == 0 and s.title:find("^Chat %d+$") then
 		s.title = text:gsub("%s+", " "):sub(1, 24)
 	end
-	add(s, {role = "user", content = text})
+	add(s, {role = "user", content = text, context = player_context(playername)})
 	s.busy = true
 	s.cancel = nil
 	s.started = core.get_us_time()
