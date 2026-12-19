@@ -238,3 +238,7 @@ llm.register_tool("my_tool", {
 ```
 
 `llm.vm.write(playername, pos1, pos2, fn)` is the protection-checked, undoable bulk writer used by the built-in tools.
+
+## License
+
+* Code: MIT, see [license.txt](license.txt)
