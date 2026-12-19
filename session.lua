@@ -300,8 +300,12 @@ local function request_messages(playername, s)
 	while i <= #msgs do
 		local m = msgs[i]
 		if m.role == "assistant" and m.tool_calls then
-			out[#out + 1] = {role = "assistant", content = (m.content and m.content ~= "") and m.content or json.null,
-				tool_calls = m.tool_calls, reasoning_content = m.reasoning_content}
+			local am = {role = "assistant", content = (m.content and m.content ~= "") and m.content or json.null,
+				tool_calls = m.tool_calls}
+			if m.reasoning_content then
+				am[m.reasoning_key or "reasoning_content"] = m.reasoning_content
+			end
+			out[#out + 1] = am
 			-- make sure every tool call has a result
 			local results = {}
 			local images = {}
@@ -454,18 +458,27 @@ function step(playername, s, iteration)
 
 		local content = type(msg.content) == "string" and msg.content or nil
 		local calls = normalize_tool_calls(msg.tool_calls)
-		-- reasoning models (e.g. deepseek) expect their reasoning back alongside tool calls;
+		-- reasoning models expect their reasoning back alongside tool calls, in the field they returned it in:
+		-- reasoning_content (deepseek API) or reasoning (opencode, openrouter and others).
 		-- kept only on tool-calling messages, never displayed
-		local reasoning = calls and type(msg.reasoning_content) == "string" and msg.reasoning_content ~= ""
-			and msg.reasoning_content or nil
-		add(s, {role = "assistant", content = content, tool_calls = calls, reasoning_content = reasoning})
+		local reasoning, reasoning_key
+		if calls then
+			for _, key in ipairs({"reasoning_content", "reasoning"}) do
+				if type(msg[key]) == "string" and msg[key] ~= "" then
+					reasoning, reasoning_key = msg[key], key
+					break
+				end
+			end
+		end
+		add(s, {role = "assistant", content = content, tool_calls = calls, reasoning_content = reasoning,
+			reasoning_key = reasoning_key ~= "reasoning_content" and reasoning_key or nil})
 
 		if not calls then
 			return finish(playername, s, nil, "done")
 		end
 
 		run_tools(playername, s, calls, 1, iteration)
-	end, {session = s.uid, player = playername})
+	end, {session = s.uid, player = playername, step = iteration})
 end
 
 -- send a user message in a session and run the agent loop

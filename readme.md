@@ -49,7 +49,13 @@ The system prompt stays the same between requests, so providers with prompt cach
 position, facing and pointed node are added to each chat message as a `[context: ...]` line when it is sent (stored
 with the message, not shown in the chat window).
 
-Reasoning models that return `reasoning_content` (e.g. DeepSeek) get it sent back with their tool calls, as they require.
+Reasoning models get their reasoning sent back with their tool calls, in the field they returned it in
+(`reasoning_content` for the DeepSeek API, `reasoning` for opencode, OpenRouter and others), so they keep their plan
+between tool steps.
+
+Each request is logged to `debug.txt` with its duration, size and token usage (when the provider reports it), e.g.
+`[llm] request <model>, player <name>, session <id>, step 3: 35.2s, 54 KB sent, tokens in 17047 (cached 17024),
+out 1500 (reasoning 1362), 99 tok/s`.
 
 The model must support tool calling: OpenAI, Ollama (`http://localhost:11434/v1`), llama.cpp server, vLLM, OpenRouter and similar all work.
 

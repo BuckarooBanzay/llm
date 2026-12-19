@@ -26,6 +26,35 @@ local function is_opencode(url)
 	return host == "opencode.ai" or host:sub(-#".opencode.ai") == ".opencode.ai"
 end
 
+-- one line per request in debug.txt: duration, size and token usage (when the provider reports it)
+local function log_request(cfg, ctx, res, bytes, seconds)
+	ctx = ctx or {}
+	local parts = {("%.1fs"):format(seconds), ("%d KB sent"):format(math.ceil(bytes / 1024))}
+	if res.timeout then
+		parts[#parts + 1] = "timed out"
+	elseif not res.code or res.code == 0 then
+		parts[#parts + 1] = "connection failed"
+	elseif res.code < 200 or res.code >= 300 then
+		parts[#parts + 1] = "HTTP " .. res.code
+	end
+	local ok, data = pcall(json.decode, res.data or "")
+	local usage = ok and type(data) == "table" and type(data.usage) == "table" and data.usage
+	if usage then
+		local num = function(v) return tonumber(v) or 0 end
+		local pd = type(usage.prompt_tokens_details) == "table" and usage.prompt_tokens_details or {}
+		local cd = type(usage.completion_tokens_details) == "table" and usage.completion_tokens_details or {}
+		local out = num(usage.completion_tokens)
+		parts[#parts + 1] = ("tokens in %d (cached %d), out %d (reasoning %d)"):format(
+			num(usage.prompt_tokens), num(pd.cached_tokens), out, num(cd.reasoning_tokens))
+		if seconds > 0 and out > 0 then
+			parts[#parts + 1] = ("%.0f tok/s"):format(out / seconds)
+		end
+	end
+	core.log("action", ("[llm] request %s, player %s, session %s, step %s: %s"):format(
+		cfg.model, tostring(ctx.player or "?"), tostring(ctx.session or "?"), tostring(ctx.step or "?"),
+		table.concat(parts, ", ")))
+end
+
 -- POST a chat completion request.
 -- ctx = {session = <chat tab id>, player = <playername>} (optional, for header placeholders)
 -- cb(message, err): message is choices[1].message of the response
@@ -69,13 +98,16 @@ function llm.chat_completion(messages, tools, cb, ctx)
 		headers[#headers + 1] = h[1] .. ": " .. h[2]
 	end
 
+	local payload = json.encode(body)
+	local started = core.get_us_time()
 	llm.http.fetch({
 		url = cfg.url,
 		method = "POST",
-		data = json.encode(body),
+		data = payload,
 		extra_headers = headers,
 		timeout = cfg.timeout,
 	}, function(res)
+		log_request(cfg, ctx, res, #payload, (core.get_us_time() - started) / 1e6)
 		if res.timeout then
 			return cb(nil, "request timed out after " .. cfg.timeout .. "s")
 		end
