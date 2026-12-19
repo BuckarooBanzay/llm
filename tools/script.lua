@@ -81,7 +81,7 @@ local function make_env(ctx)
 	local function resolve(name)
 		local r = ctx.resolved[name]
 		if r then return r end
-		local ok, res = pcall(util.node_name, name)
+		local ok, res = pcall(util.build_node, name)
 		if not ok then error(res, 3) end
 		ctx.resolved[name] = res
 		return res

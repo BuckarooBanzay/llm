@@ -55,7 +55,7 @@ llm.register_tool("run_lua", {
 		env.set_node = function(p, node)
 			p = vector.round(p)
 			if type(node) == "string" then node = {name = node} end
-			node.name = util.node_name(node.name)
+			node.name = util.build_node(node.name)
 			if core.is_protected(p, playername) then
 				return false
 			end

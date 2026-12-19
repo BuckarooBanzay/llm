@@ -70,6 +70,13 @@ other) with their stairs and slabs (found by craft recipe or name), glass, light
 style combinations. Map colors are included when `isogen` is installed. The `roof` tool uses the same lookup to find
 stairs for materials outside the `stairs:` naming scheme.
 
+Multi-node items: `place_item` places doors, beds and similar items through their own `on_place`, with a proxy of the
+player whose look direction follows `facing` (the side a player stands on to place it: for doors the side you walk in
+from, for beds the foot end). All parts, variants (double door wings) and metadata (door state, owner) are set by the
+item's mod, and the result is undoable. `set_node` and `set_nodes` hand such items (e.g. `doors:door_wood`,
+`beds:bed`) to `place_item` automatically. The other build tools and `build_script` refuse them, and refuse their
+parts (`doors:door_wood_a`, `doors:hidden`, `beds:bed_top`) with a pointer to the item to place instead.
+
 Orientation: `set_node`, `set_nodes`, `fill_area`, `line`, `build_layers` palette entries and `build_script` accept
 `facing` (north/south/east/west/up/down: the direction the node's front faces, as if placed by hand), `climbs`
 (stairs: the direction you walk going up), `upside_down` (stairs, slabs), `along` (fence gates and flat panes: x or z,

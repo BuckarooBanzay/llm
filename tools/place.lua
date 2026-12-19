@@ -10,6 +10,65 @@ local S = llm.schema
 local rotation = llm.rotation
 
 local MAX_ITEMS = 64
+
+local place = {}
+llm.place = place
+
+-- Multi-node classification, built once all mods are loaded:
+--   parts[node] = item to place instead (nil value text = no single item known)
+--   multi[node] = true for nodes that are a whole item but place more nodes (beds:bed_bottom)
+local parts, multi
+local function classify()
+	if parts then return end
+	parts, multi = {}, {}
+	for name, def in pairs(core.registered_nodes) do
+		local g = def.groups or {}
+		local drop = type(def.drop) == "string" and def.drop ~= "" and def.drop:match("^%S+") or nil
+		drop = drop and (core.registered_aliases[drop] or drop)
+		local hidden = (g.not_in_creative_inventory or 0) > 0
+		if (g.bed or 0) > 0 then
+			if hidden then
+				parts[name] = drop ~= name and drop or false
+				if drop and core.registered_nodes[drop] then multi[drop] = true end
+			else
+				multi[name] = true
+			end
+		elseif hidden and drop and drop ~= name and core.registered_items[drop]
+			and not core.registered_nodes[drop] then
+			-- a node only an item's on_place makes (door halves): placing it directly skips that logic
+			parts[name] = drop
+		end
+	end
+	-- the invisible upper half of minetest_game doors
+	if core.registered_nodes["doors:hidden"] then parts["doors:hidden"] = false end
+end
+
+-- why a node must not be placed directly by the build tools, or nil
+function place.refusal(name)
+	classify()
+	local item = parts[name]
+	if item then
+		return ("'%s' is only one part of %s: place the whole item with place_item (name=%s)"):format(
+			name, item, item)
+	elseif item == false then
+		return ("'%s' is only one part of a door, bed or similar object: place the whole item "
+			.. "(e.g. doors:door_wood) with place_item"):format(name)
+	elseif multi[name] then
+		return ("'%s' places more than one node: use place_item"):format(name)
+	end
+end
+
+-- resolved item name if 'name' must go through place_item (items that are no node, beds), else nil
+function place.routed(name)
+	if type(name) ~= "string" then return nil end
+	name = name:trim()
+	name = core.registered_aliases[name] or name
+	if core.registered_nodes[name] then
+		classify()
+		return multi[name] and name or nil
+	end
+	return core.registered_items[name] and name ~= "" and name or nil
+end
 -- area around the position compared before and after placing: multi-node objects reach a few nodes out
 local REACH_H, REACH_DOWN, REACH_UP = 2, 1, 3
 
@@ -27,6 +86,9 @@ local function placeable_name(name, argname)
 	if not core.registered_nodes[name] and (not def.on_place or def.on_place == core.item_place) then
 		util.fail("'%s' is not a placeable item", name)
 	end
+	classify()
+	local refusal = core.registered_nodes[name] and not multi[name] and place.refusal(name)
+	if refusal then util.fail("%s", refusal) end
 	return name, def
 end
 
@@ -149,6 +211,28 @@ local function place_one(playername, player, entry, pos, name, def, facing)
 	return res
 end
 
+-- validated placement {pos, name, def, facing} (facing defaults to the player's side)
+function place.entry(player, pos, name, facing, argname)
+	argname = argname or "item"
+	local def
+	name, def = placeable_name(name, argname .. ".name")
+	facing = facing and rotation.parse_dir_name(facing, argname .. ".facing") or facing_toward_player(player, pos)
+	return {pos = pos, name = name, def = def, facing = facing}
+end
+
+-- place validated entries in order, as one undo step; returns the per-item results and the success count
+function place.place_list(playername, list)
+	local player = util.get_player(playername)
+	local entry = llm.undo.begin(playername, "place_item")
+	local results, ok_count = {}, 0
+	for i, it in ipairs(list) do
+		results[i] = place_one(playername, player, entry, it.pos, it.name, it.def, it.facing)
+		if not results[i].error then ok_count = ok_count + 1 end
+	end
+	llm.undo.commit(entry)
+	return results, ok_count
+end
+
 llm.register_tool("place_item", {
 	description = "Place items like a player does, running the item's own placement logic. Use it for doors "
 		.. "(e.g. doors:door_wood), beds and other objects made of several nodes: all their parts, variants "
@@ -183,26 +267,14 @@ llm.register_tool("place_item", {
 		if type(args.items) ~= "table" or #args.items == 0 then util.fail("'items' must be a non-empty list") end
 		if #args.items > MAX_ITEMS then util.fail("too many items (max %d)", MAX_ITEMS) end
 		local player = util.get_player(playername)
-
 		-- validate everything before placing anything
 		local list = {}
 		for i, it in ipairs(args.items) do
 			local argname = "items[" .. i .. "]"
-			local pos = util.pos(it.pos or it, argname)
-			local name, def = placeable_name(it.name, argname .. ".name")
-			local facing = it.facing and rotation.parse_dir_name(it.facing, argname .. ".facing")
-				or facing_toward_player(player, pos)
-			list[i] = {pos = pos, name = name, def = def, facing = facing}
+			list[i] = place.entry(player, util.pos(it.pos or it, argname), it.name, it.facing, argname)
 		end
 
-		local entry = llm.undo.begin(playername, "place_item")
-		local results, ok_count = {}, 0
-		for i, it in ipairs(list) do
-			results[i] = place_one(playername, player, entry, it.pos, it.name, it.def, it.facing)
-			if not results[i].error then ok_count = ok_count + 1 end
-		end
-		llm.undo.commit(entry)
-
+		local results, ok_count = place.place_list(playername, list)
 		if #results == 1 then return results[1] end
 		return {placed = ok_count, failed = #results - ok_count, items = results}
 	end,

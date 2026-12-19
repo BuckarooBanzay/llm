@@ -90,3 +90,12 @@ function util.node_name(name, argname)
 	end
 	return name
 end
+
+-- node name for the build tools: like node_name, but refuses parts of multi-node objects (door halves,
+-- doors:hidden, bed halves) and items that place several nodes, which only place_item places correctly
+function util.build_node(name, argname)
+	name = util.node_name(name, argname)
+	local refusal = llm.place and llm.place.refusal(name)
+	if refusal then util.fail("%s", refusal) end
+	return name
+end

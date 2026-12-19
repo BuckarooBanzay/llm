@@ -14,7 +14,7 @@ local function r_hollow(r) return (r - 0.5) * (r - 0.5) end
 local function ball(playername, args, label, upper_only)
 	local c = util.pos(args.center, "center")
 	local r = util.int(args.radius, "radius", nil, 1, 100)
-	local name = util.node_name(args.name)
+	local name = util.build_node(args.name)
 	local hollow = args.hollow == true
 	local outer, inner = r_inside(r), r_hollow(r)
 	local miny = upper_only and c.y or c.y - r
@@ -64,7 +64,7 @@ llm.register_tool("cylinder", {
 		local h = util.int(args.height, "height", nil, 1, 256)
 		local axis = args.axis or "y"
 		if axis ~= "x" and axis ~= "y" and axis ~= "z" then util.fail("axis must be x, y or z") end
-		local name = util.node_name(args.name)
+		local name = util.build_node(args.name)
 		local hollow = args.hollow == true
 		local outer, inner = r_inside(r), r_hollow(r)
 		local a1, a2 -- the two axes of the circle
@@ -139,7 +139,7 @@ llm.register_tool("line", {
 	func = function(playername, args)
 		local p1, p2 = util.pos(args.pos1, "pos1"), util.pos(args.pos2, "pos2")
 		local notes = {}
-		local name, param2 = llm.rotation.resolve(util.node_name(args.name), args, notes)
+		local name, param2 = llm.rotation.resolve(util.build_node(args.name), args, notes)
 		local t = util.int(args.thickness, "thickness", 1, 1, 9)
 		local lo, hi = -math.floor((t - 1) / 2), math.ceil((t - 1) / 2)
 		local set, list = {}, {}
@@ -177,7 +177,7 @@ llm.register_tool("pyramid", {
 	func = function(playername, args)
 		local c = util.pos(args.base_center, "base_center")
 		local r = util.int(args.radius, "radius", nil, 0, 100)
-		local name = util.node_name(args.name)
+		local name = util.build_node(args.name)
 		local hollow = args.hollow == true
 		local minp = vector.new(c.x - r, c.y, c.z - r)
 		local maxp = vector.new(c.x + r, c.y + r, c.z + r)
@@ -201,7 +201,7 @@ llm.register_tool("walls", {
 	},
 	func = function(playername, args)
 		local minp, maxp = vector.sort(util.pos(args.pos1, "pos1"), util.pos(args.pos2, "pos2"))
-		local name = util.node_name(args.name)
+		local name = util.build_node(args.name)
 		return llm.vm.write(playername, minp, maxp, function(x, y, z)
 			if x == minp.x or x == maxp.x or z == minp.z or z == maxp.z then
 				return name
@@ -213,7 +213,7 @@ llm.register_tool("walls", {
 -- find a matching stair (and full block) for a material
 local function stair_for(name, explicit)
 	if explicit then
-		return util.node_name(explicit, "stair")
+		return util.build_node(explicit, "stair")
 	end
 	if name:find("^stairs:stair_") then
 		return name
@@ -250,7 +250,7 @@ llm.register_tool("roof", {
 	func = function(playername, args)
 		local minp, maxp = vector.sort(util.pos(args.pos1, "pos1"), util.pos(args.pos2, "pos2"))
 		local base = minp.y
-		local block = util.node_name(args.name)
+		local block = util.build_node(args.name)
 		local stair = stair_for(block, args.stair)
 		if block == stair then
 			local slab = "stairs:slab_" .. block:sub(#"stairs:stair_" + 1)
@@ -316,7 +316,7 @@ llm.register_tool("roof", {
 				end
 				return block
 			elseif fill_gables and y < base + h and is_gable_end(x, z) then
-				return util.node_name(args.name)
+				return util.build_node(args.name)
 			end
 		end, {label = "roof"})
 	end,

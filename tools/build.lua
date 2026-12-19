@@ -30,6 +30,8 @@ local function set_list_attached(playername, list, notes, label)
 	return res
 end
 
+local ROUTED_NOTE = "doors, beds and similar items were placed with place_item (only facing is used)"
+
 local function with_notes(res, notes)
 	if type(res) == "table" then res.notes = rotation.notes_list(notes) end
 	return res
@@ -41,7 +43,8 @@ end
 
 llm.register_tool("set_node", {
 	description = "Place a single node (runs the node's on_construct, e.g. for chests or furnaces). Torches, "
-		.. "signs and ladders without attach hang on a neighbouring solid node automatically.",
+		.. "signs and ladders without attach hang on a neighbouring solid node automatically. Doors, beds and "
+		.. "similar items (e.g. doors:door_wood) go through place_item automatically.",
 	parameters = {
 		type = "object",
 		properties = llm.rotation.schema_props({
@@ -53,8 +56,16 @@ llm.register_tool("set_node", {
 	},
 	func = function(playername, args)
 		local pos = util.pos(args.pos)
+		local item = llm.place.routed(args.name)
+		if item then
+			local results = llm.place.place_list(playername, {
+				llm.place.entry(util.get_player(playername), pos, item, args.facing),
+			})
+			results[1].note = ROUTED_NOTE
+			return results[1]
+		end
 		local notes = {}
-		local name, param2, auto = rotation.resolve(util.node_name(args.name), args, notes)
+		local name, param2, auto = rotation.resolve(util.build_node(args.name), args, notes)
 		core.load_area(vector.subtract(pos, 1), vector.add(pos, 1))
 		return set_list_attached(playername, {
 			{pos = pos, name = name, param2 = param2, auto = auto},
@@ -64,7 +75,8 @@ llm.register_tool("set_node", {
 
 llm.register_tool("set_nodes", {
 	description = "Place many individual nodes at once (max " .. MAX_LIST .. "). Prefer fill_area, "
-		.. "build_layers or the shape tools for regular structures.",
+		.. "build_layers or the shape tools for regular structures. Doors, beds and similar items are placed "
+		.. "with place_item after the other nodes.",
 	parameters = {
 		type = "object",
 		properties = {
@@ -86,17 +98,25 @@ llm.register_tool("set_nodes", {
 	func = function(playername, args)
 		if type(args.nodes) ~= "table" then util.fail("'nodes' must be a list") end
 		if #args.nodes > MAX_LIST then util.fail("too many nodes (max %d)", MAX_LIST) end
-		local list, notes = {}, {}
+		local list, items, notes = {}, {}, {}
 		for i, n in ipairs(args.nodes) do
-			local name, param2, auto = rotation.resolve(util.node_name(n.name, "nodes[" .. i .. "].name"), n, notes)
-			list[i] = {
-				pos = util.pos(n.pos or n, "nodes[" .. i .. "]"),
-				name = name,
-				param2 = param2,
-				auto = auto,
-			}
+			local argname = "nodes[" .. i .. "]"
+			local pos = util.pos(n.pos or n, argname)
+			local item = llm.place.routed(n.name)
+			if item then
+				items[#items + 1] = llm.place.entry(util.get_player(playername), pos, item, n.facing, argname)
+			else
+				local name, param2, auto = rotation.resolve(util.build_node(n.name, argname .. ".name"), n, notes)
+				list[#list + 1] = {pos = pos, name = name, param2 = param2, auto = auto}
+			end
 		end
-		return set_list_attached(playername, list, notes, "set_nodes")
+		local res = #list > 0 and set_list_attached(playername, list, notes, "set_nodes") or {changed = 0}
+		-- items after the nodes: doors and beds need their walls and floors
+		if #items > 0 then
+			res.items = llm.place.place_list(playername, items)
+			res.items_note = ROUTED_NOTE
+		end
+		return res
 	end,
 })
 
@@ -116,7 +136,7 @@ llm.register_tool("fill_area", {
 	func = function(playername, args)
 		local p1, p2 = box_args(args)
 		local notes = {}
-		local name, param2 = rotation.resolve(util.node_name(args.name), args, notes)
+		local name, param2 = rotation.resolve(util.build_node(args.name), args, notes)
 		local minp, maxp = vector.sort(p1, p2)
 		local hollow = args.hollow == true
 		return with_notes(llm.vm.write(playername, minp, maxp, function(x, y, z)
@@ -155,7 +175,7 @@ llm.register_tool("replace_in_area", {
 	func = function(playername, args)
 		local p1, p2 = box_args(args)
 		local from_cid = llm.vm.get_cid(util.node_name(args.from, "from"))
-		local to = util.node_name(args.to, "to")
+		local to = util.build_node(args.to, "to")
 		return llm.vm.write(playername, p1, p2, function(x, y, z, cid, param2)
 			if cid == from_cid then
 				return to, param2
@@ -200,12 +220,12 @@ llm.register_tool("build_layers", {
 		for ch, v in pairs(args.palette) do
 			if type(ch) ~= "string" or #ch ~= 1 then util.fail("palette keys must be single characters") end
 			if type(v) == "table" then
-				local name = util.node_name(v.name or v[1], "palette['" .. ch .. "']")
+				local name = util.build_node(v.name or v[1], "palette['" .. ch .. "']")
 				local spec = {param2 = v.param2 or v[2], facing = v.facing, climbs = v.climbs, along = v.along,
 					upside_down = v.upside_down, axis = v.axis, attach = v.attach}
 				palette[ch] = {rotation.resolve(name, spec, notes)}
 			else
-				palette[ch] = {rotation.resolve(util.node_name(v), {}, notes)}
+				palette[ch] = {rotation.resolve(util.build_node(v), {}, notes)}
 			end
 		end
 
