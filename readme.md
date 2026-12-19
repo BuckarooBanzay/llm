@@ -27,6 +27,7 @@ Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
 | `llm.max_tool_iterations` | 50 | Maximum tool-call rounds per message |
 | `llm.max_tokens` | 0 | 0 = server default |
 | `llm.temperature` | -1 | -1 = server default |
+| `llm.reasoning_effort` | | `reasoning_effort` for reasoning models (e.g. `low`, `high`, `max`; the accepted values depend on the model), empty = not sent |
 | `llm.system_prompt` | | Extra instructions appended to the system prompt |
 | `llm.timeout` | 300 | HTTP timeout in seconds |
 | `llm.max_volume` | 32768 | Maximum number of nodes per build call |

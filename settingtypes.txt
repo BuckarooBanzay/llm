@@ -17,6 +17,10 @@ llm.max_tokens (Max tokens per response) int 0 0 1000000
 # Sampling temperature, -1 = server default
 llm.temperature (Temperature) float -1 -1 2
 
+# Reasoning effort sent as "reasoning_effort", e.g. none, minimal, low, medium, high, xhigh, max.
+# Which values are accepted depends on the model. Empty = not sent (server default).
+llm.reasoning_effort (Reasoning effort) string
+
 # Additional instructions appended to the built-in system prompt
 llm.system_prompt (Additional system prompt) string
 

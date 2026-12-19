@@ -49,6 +49,9 @@ function llm.chat_completion(messages, tools, cb, ctx)
 	if cfg.temperature >= 0 then
 		body.temperature = cfg.temperature
 	end
+	if cfg.reasoning_effort ~= "" then
+		body.reasoning_effort = cfg.reasoning_effort
+	end
 
 	local headers = {"Content-Type: application/json"}
 	if cfg.api_key ~= "" then

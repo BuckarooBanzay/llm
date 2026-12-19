@@ -19,6 +19,7 @@ function llm.config()
 		max_tool_iterations = num("llm.max_tool_iterations", 50),
 		max_tokens = num("llm.max_tokens", 0),
 		temperature = num("llm.temperature", -1),
+		reasoning_effort = (s:get("llm.reasoning_effort") or ""):trim():lower(),
 		system_prompt = s:get("llm.system_prompt") or "",
 		timeout = num("llm.timeout", 300),
 		max_volume = num("llm.max_volume", 32768),
