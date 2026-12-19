@@ -236,6 +236,12 @@ llm.register_tool("load_skill", {
 			if s.skills[name] then
 				return "skill '" .. name .. "' is already loaded in this chat: follow its instructions above"
 			end
+			-- loaded by the player for the next message: deliver it now instead
+			local i = s.pending_skills and table.indexof(s.pending_skills, name) or -1
+			if i > 0 then
+				table.remove(s.pending_skills, i)
+				if #s.pending_skills == 0 then s.pending_skills = nil end
+			end
 			s.skills[name] = true
 		end
 		return llm.skill_text(name)

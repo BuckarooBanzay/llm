@@ -3,6 +3,7 @@
 Chat with an OpenAI-compatible LLM inside Luanti. The model can inspect and build in the world through built-in tools.
 
 * `/llm` opens the chat window. `/llm <message>` sends a message to the current session and opens it.
+  `/llm skills` lists and loads or unloads [skills](#skills).
 * Chat sessions are tabs (`+` creates a new one). Each tab shows the history, including tool calls and their results.
 * Sessions are stored per player and survive restarts.
 * Requires the `llm` privilege. Build tools respect area protection.
@@ -143,6 +144,15 @@ in the dropped messages are added to the system prompt instead.
   `load_skill` on their own). The chat window shows an info line with the attached skills.
 
 Keywords match whole words, case-insensitive, also with a plural ending (`towers`).
+
+Players can manage the skills of their current chat tab themselves:
+
+* `/llm skills` lists the available skills and which are loaded.
+* `/llm skills load <name>` attaches the skill to the next message (in every mode).
+* `/llm skills unload <name>` removes it: its `build_script` functions stop working right away, and the next
+  message tells the model to stop following it.
+
+Only these exact forms are commands; any other text after `/llm` is sent as a message.
 
 Skill files are Markdown with a header, read at startup from `<modpath>/skills/*.md` and `<worldpath>/llm_skills/*.md`
 (world files replace built-in skills of the same name):

@@ -276,14 +276,26 @@ core.register_on_leaveplayer(function(player)
 end)
 
 core.register_chatcommand("llm", {
-	params = "[message]",
-	description = "Open the LLM chat assistant (optionally sending a message)",
+	params = "[message] | skills [load|unload <name>]",
+	description = "Open the LLM chat assistant (optionally sending a message); skills: list, load or unload "
+		.. "the skills of the current chat",
 	privs = {llm = true},
 	func = function(name, param)
 		if not core.get_player_by_name(name) then
 			return false, "You must be online to use the chat window"
 		end
 		param = param:trim()
+		-- exactly "skills", "skills load <name>" or "skills unload <name>"; anything else is a message
+		local sub_cmd, skill = param:match("^skills%s+(%a+)%s+([%w_%-]+)$")
+		if param == "skills" then
+			return true, session.skills_list(name, session.current(name))
+		elseif skill and (sub_cmd == "load" or sub_cmd == "unload") then
+			local s = session.current(name)
+			if sub_cmd == "load" then
+				return session.load_skill(name, s, skill)
+			end
+			return session.unload_skill(name, s, skill)
+		end
 		if param ~= "" then
 			local s = session.current(name)
 			local ok, err = session.send(name, s, param)

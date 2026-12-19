@@ -168,13 +168,14 @@ local function system_prompt(playername, reloaded)
 		add_line("")
 		add_line("# Skills")
 		add_line("Skills are guides for specific kinds of builds. When a task matches one, load it with load_skill "
-			.. "before you start and follow it (once per chat; combine several if needed).")
+			.. "before you start and follow it (once per chat; combine several if needed). Skills attached to a "
+			.. "user message as '# Skill: <name>' are loaded too.")
 		if cfg.skill_mode == "hint" then
 			add_line("The [context: ...] line names skills whose keywords occur in the message; load them unless "
 				.. "they clearly do not fit.")
 		elseif cfg.skill_mode == "auto" then
-			add_line("Skills whose keywords occur in a message are attached to it as '# Skill: <name>'; follow "
-				.. "them unless they clearly do not fit. Load others with load_skill.")
+			add_line("Skills whose keywords occur in a message are attached to it; follow them unless they "
+				.. "clearly do not fit. Load others with load_skill.")
 		end
 		for _, skill in ipairs(skills) do
 			add_line("- " .. skill.name .. ": " .. skill.description)
@@ -326,9 +327,13 @@ local function request_messages(playername, s)
 				out[#out + 1] = {role = "user", content = content}
 			end
 			i = j
-		elseif m.role == "user" and (m.context or m.skills) then
+		elseif m.role == "user" and (m.context or m.skills or m.skills_removed) then
 			local parts = {}
 			parts[#parts + 1] = m.context
+			if m.skills_removed then
+				parts[#parts + 1] = "[skills unloaded by the player: " .. table.concat(m.skills_removed, ", ")
+					.. ": no longer follow them; their build_script functions are gone]"
+			end
 			for _, name in ipairs(m.skills or {}) do
 				local text = llm.skill_text(name)
 				if text then parts[#parts + 1] = text .. "\n# End of skill: " .. name end
@@ -490,13 +495,32 @@ function session.send(playername, s, text)
 			if not s.skills[name] then matched[#matched + 1] = name end
 		end
 	end
-	local attached
-	if mode == "auto" and #matched > 0 then
-		attached = matched
+	-- skills the player loaded with /llm skills are attached in every mode
+	local pending = s.pending_skills or {}
+	local is_pending = {}
+	for _, name in ipairs(pending) do is_pending[name] = true end
+	local hints = {}
+	for _, name in ipairs(matched) do
+		if not is_pending[name] then hints[#hints + 1] = name end
+	end
+	local attached = {}
+	for _, name in ipairs(pending) do
+		if llm.skill_available(playername, name) then attached[#attached + 1] = name end
+	end
+	if mode == "auto" then
+		for _, name in ipairs(hints) do attached[#attached + 1] = name end
+		hints = {}
+	end
+	if #attached == 0 then attached = nil end
+	if attached then
+		s.skills = s.skills or {}
 		for _, name in ipairs(attached) do s.skills[name] = true end
 	end
-	add(s, {role = "user", content = text, context = player_context(playername, not attached and matched or nil),
-		skills = attached})
+	s.pending_skills = nil
+	local removed = s.dropped_skills
+	s.dropped_skills = nil
+	add(s, {role = "user", content = text, context = player_context(playername, hints),
+		skills = attached, skills_removed = removed})
 	if attached then
 		add(s, {role = "info", content = "skills attached: " .. table.concat(attached, ", ")})
 	end
@@ -509,6 +533,66 @@ function session.send(playername, s, text)
 	session.save(playername)
 	step(playername, s, 1)
 	return true
+end
+
+-- /llm skills load: the skill is attached to the player's next message in this session
+function session.load_skill(playername, s, name)
+	if not llm.skill_available(playername, name) then
+		return false, "unknown skill '" .. name .. "' (/llm skills lists them)"
+	end
+	s.skills = s.skills or {}
+	s.pending_skills = s.pending_skills or {}
+	if s.skills[name] or table.indexof(s.pending_skills, name) > 0 then
+		return false, "skill '" .. name .. "' is already loaded in this chat"
+	end
+	s.pending_skills[#s.pending_skills + 1] = name
+	if s.dropped_skills then
+		local i = table.indexof(s.dropped_skills, name)
+		if i > 0 then table.remove(s.dropped_skills, i) end
+		if #s.dropped_skills == 0 then s.dropped_skills = nil end
+	end
+	add(s, {role = "info", content = "skill " .. name .. " is sent with your next message"})
+	session.save(playername)
+	notify(playername, s)
+	return true, "Skill '" .. name .. "' is sent with your next message in '" .. s.title .. "'."
+end
+
+-- /llm skills unload: its build_script functions stop working at once, the model is told with the next message
+function session.unload_skill(playername, s, name)
+	local i = s.pending_skills and table.indexof(s.pending_skills, name) or -1
+	if i > 0 then
+		table.remove(s.pending_skills, i)
+		if #s.pending_skills == 0 then s.pending_skills = nil end
+	elseif s.skills and s.skills[name] then
+		s.skills[name] = nil
+		s.dropped_skills = s.dropped_skills or {}
+		s.dropped_skills[#s.dropped_skills + 1] = name
+	else
+		return false, "skill '" .. name .. "' is not loaded in this chat"
+	end
+	add(s, {role = "info", content = "skill " .. name .. " unloaded"})
+	session.save(playername)
+	notify(playername, s)
+	return true, "Skill '" .. name .. "' unloaded from '" .. s.title .. "'."
+end
+
+-- text for /llm skills: the available skills and their state in the session
+function session.skills_list(playername, s)
+	local pending = {}
+	for _, name in ipairs(s.pending_skills or {}) do pending[name] = true end
+	local L = {("Skills for '%s' (llm.skill_mode = %s):"):format(s.title, llm.config().skill_mode)}
+	local listed = {}
+	for _, skill in ipairs(llm.list_skills(playername)) do
+		listed[skill.name] = true
+		local state = (s.skills or {})[skill.name] and " [loaded]" or (pending[skill.name] and " [next message]" or "")
+		L[#L + 1] = "  " .. skill.name .. state .. ": " .. skill.description
+	end
+	for name in pairs(s.skills or {}) do
+		if not listed[name] then L[#L + 1] = "  " .. name .. " [loaded, no longer available]" end
+	end
+	if #L == 1 then L[#L + 1] = "  (none)" end
+	L[#L + 1] = "/llm skills load <name> | /llm skills unload <name>"
+	return table.concat(L, "\n")
 end
 
 function session.stop(playername, s)
