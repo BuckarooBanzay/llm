@@ -1,9 +1,11 @@
 {
+	"$schema": "https://content.luanti.org/api/cdb_schema/",
 	"type": "MOD",
 	"name": "llm",
 	"title": "LLM build agent",
 	"short_description": "Chat with an OpenAI-compatible LLM that can query and build in the world",
 	"dev_state": "WIP",
+	"ai_disclosure": "ASSISTED",
 	"tags": [
 		"building",
 		"chat",
@@ -11,9 +13,9 @@
 		"complex_installation"
 	],
 	"content_warnings": [],
-	"license": "MIT",
-	"media_license": "MIT",
+	"licenses": [
+		"MIT"
+	],
 	"long_description": "Chat with an OpenAI-compatible LLM inside Luanti. The model can inspect and build in the world through built-in tools.\n\n## Features\n\n* `/llm` opens a chat window with tabbed sessions, stored per player\n* Query tools: nodes, areas, heightmaps, node definitions, installed mods\n* Build tools: set/fill/replace nodes, ASCII blueprints, shapes (spheres, domes, walls, roofs), doors and beds via their own placement logic\n* Sandboxed `build_script` for model-written Lua builds, placed in one undoable step\n* `render_view` as text grids, or PNG images for vision models (with the optional `isogen` mod)\n* Material palettes, orientation handling (`facing`, `climbs`, `attach`, ...) and footprint checks\n* Skills (house, tower, bridge/road, terrain, interior, mesecons), extendable by worlds and other mods\n* Game and world notes via `BUILD_AGENT.md`\n* Undo, area protection and the `llm` privilege\n\n## Setup\n\nThe mod needs HTTP access and an API endpoint. In `minetest.conf`:\n\n```\nsecure.http_mods = llm\nllm.endpoint = https://api.openai.com/v1\nllm.api_key = <your key>\nllm.model = gpt-4o-mini\n```\n\nAny endpoint with tool calling works: OpenAI, Ollama, llama.cpp server, vLLM, OpenRouter and similar.\n\nSee the README for all settings, tools and the mod API (`llm.register_tool`, `llm.register_skill`).",
-	"repo": "https://github.com/BuckarooBanzay/llm",
 	"issue_tracker": "https://github.com/BuckarooBanzay/llm/issues"
 }
