@@ -258,9 +258,14 @@ local function run_tools(playername, s, calls, i, iteration)
 			return run_tools(playername, s, calls, i, iteration)
 		end
 		local result, failed, image = llm.run_tool(playername, name, tc["function"].arguments)
+		if image then
+			-- core.encode_base64 omits the "=" padding, which strict decoders reject
+			image = core.encode_base64(image)
+			image = image .. ("="):rep((4 - #image % 4) % 4)
+		end
 		-- images stay in memory only (not stored)
 		add(s, {role = "tool", tool_call_id = tc.id, name = name, content = result, failed = failed or nil,
-			image = image and core.encode_base64(image) or nil})
+			image = image})
 		s.tool = nil
 		s.last_tool = name
 		s.last_tool_failed = failed and true or nil
