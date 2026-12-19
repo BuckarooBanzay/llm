@@ -66,8 +66,9 @@ mod it renders PNG images instead, including isometric views from each corner. I
 after the tool results, only the most recent `llm.max_images` are sent, and they are not stored with the session.
 
 Materials: `suggest_palette` lists the game's building blocks by family (wood, log, stone, brick, plaster, metal, wool,
-other) with their stairs and slabs (found by craft recipe or name), glass, lights and fences, plus a few ready-made
-style combinations. Map colors are included when `isogen` is installed. The `roof` tool uses the same lookup to find
+other) with their stairs and slabs (found by craft recipe or name), glass, lights and fences, doors, trapdoors and
+beds (with a rough material and whether they go through `place_item`), plus a few ready-made style combinations
+that include a door. Map colors are included when `isogen` is installed. The `roof` tool uses the same lookup to find
 stairs for materials outside the `stairs:` naming scheme.
 
 Multi-node items: `place_item` places doors, beds and similar items through their own `on_place`, with a proxy of the

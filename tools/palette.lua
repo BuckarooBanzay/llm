@@ -181,6 +181,65 @@ local function rank(a, b)
 	return a.node < b.node
 end
 
+-- rough material of a door, trapdoor or bed, from its name and description
+local DOOR_MATERIALS = {
+	{"glass", {"glass"}},
+	{"metal", {"steel", "iron", "copper", "bronze", "gold", "tin", "metal", "silver"}},
+	{"stone", {"stone", "obsidian", "cobble", "brick"}},
+	{"wood", {"wood", "pine", "acacia", "aspen", "jungle", "oak", "birch", "spruce", "apple", "plank"}},
+}
+local function door_material(name, description)
+	local s = (name .. " " .. description):lower()
+	for _, m in ipairs(DOOR_MATERIALS) do
+		for _, w in ipairs(m[2]) do
+			if s:find(w, 1, true) then return m[1] end
+		end
+	end
+end
+
+local KIND_ORDER = {door = 1, trapdoor = 2, bed = 3, other = 4}
+
+-- doors, beds and similar items (placed with place_item) and trapdoors (single nodes)
+local function collect_doors(filter)
+	local list, seen = {}, {}
+	local function add(name, def, kind)
+		if seen[name] then return end
+		seen[name] = true
+		local g = def.groups or {}
+		if (g.not_in_creative_inventory or 0) > 0 then return end
+		local description = first_line(def.description)
+		if filter and not (name:lower():find(filter, 1, true) or description:lower():find(filter, 1, true)) then
+			return
+		end
+		list[#list + 1] = {node = name, description = description, kind = kind,
+			material = door_material(name, description), place_item = kind ~= "trapdoor"}
+	end
+	for name, kind in pairs(llm.place.multi_items()) do
+		local def = core.registered_items[name]
+		if def then add(name, def, kind) end
+	end
+	for name, def in pairs(core.registered_nodes) do
+		local g = def.groups or {}
+		if ((g.door or 0) > 0 or (g.trapdoor or 0) > 0) and not llm.place.routed(name) and not llm.place.refusal(name) then
+			add(name, def, "trapdoor")
+		end
+	end
+	table.sort(list, function(a, b)
+		if a.kind ~= b.kind then return KIND_ORDER[a.kind] < KIND_ORDER[b.kind] end
+		local wa, wb = a.material == "wood", b.material == "wood"
+		if wa ~= wb then return wa end
+		if #a.node ~= #b.node then return #a.node < #b.node end
+		return a.node < b.node
+	end)
+	-- the best one of each kind first, so a short list still shows a door, a trapdoor and a bed
+	local firsts, rest, kinds = {}, {}, {}
+	for _, e in ipairs(list) do
+		if kinds[e.kind] then rest[#rest + 1] = e else kinds[e.kind] = true firsts[#firsts + 1] = e end
+	end
+	for _, e in ipairs(rest) do firsts[#firsts + 1] = e end
+	return firsts
+end
+
 local function collect(filter)
 	local families = {}
 	for name, def in pairs(core.registered_nodes) do
@@ -201,6 +260,8 @@ local function collect(filter)
 		end
 	end
 	for _, list in pairs(families) do table.sort(list, rank) end
+	local doors = collect_doors(filter)
+	if #doors > 0 then families.doors = doors end
 	return families
 end
 
@@ -229,6 +290,10 @@ local function suggestions(f)
 		end
 	end
 	local window = f.glass and f.glass[1].node
+	local door
+	for _, e in ipairs(f.doors or {}) do
+		if e.kind == "door" then door = e.node break end
+	end
 	local light
 	for _, e in ipairs(f.light or {}) do
 		if not e.torch then light = e.node break end
@@ -240,7 +305,7 @@ local function suggestions(f)
 		if not (wall and frame and floor and roof_e) then return end
 		out[#out + 1] = {
 			style = name, wall = wall.node, frame = frame.node, floor = floor.node, roof = roof_e,
-			window = window, light = light,
+			window = window, light = light, door = door,
 		}
 	end
 	local wood, log = pick("wood"), pick("log")
@@ -256,14 +321,15 @@ end
 llm.register_tool("suggest_palette", {
 	description = "Building materials of the current game: full blocks grouped by family (wood, log, stone, brick, "
 		.. "plaster, metal, wool, other) with their matching stair/slab nodes and map color, plus glass, lights "
-		.. "and fences, and a few ready-made style suggestions (wall, frame, floor, roof stairs, window, light). "
+		.. "and fences, doors, trapdoors and beds, and a few ready-made style suggestions (wall, frame, floor, roof "
+		.. "stairs, window, light, door). "
 		.. "Call it before choosing materials; use 'filter' (e.g. 'sandstone', 'pine') to narrow the list.",
 	parameters = {
 		type = "object",
 		properties = {
 			filter = {type = "string", description = "only materials whose name or description contains this"},
 			family = {type = "string", enum = {"wood", "log", "stone", "brick", "plaster", "metal", "wool", "other",
-				"glass", "light", "fence"}, description = "only this family"},
+				"glass", "light", "fence", "doors"}, description = "only this family"},
 		},
 	},
 	func = function(_, args)
@@ -292,6 +358,10 @@ llm.register_tool("suggest_palette", {
 				if e.slab then parts[#parts + 1] = "slab " .. e.slab end
 				if e.torch then parts[#parts + 1] = "torch" end
 				if e.wall_variant then parts[#parts + 1] = "wall variant " .. e.wall_variant end
+				if e.kind then
+					parts[#parts + 1] = e.kind .. (e.material and (", " .. e.material) or "")
+						.. (e.place_item and ", place_item" or "")
+				end
 				return table.concat(parts, " | ")
 			end
 			local function list_of(all)
@@ -313,7 +383,7 @@ llm.register_tool("suggest_palette", {
 				end
 			end
 			if next(fams) then res.families = fams end
-			for _, fam in ipairs({"glass", "light", "fence"}) do
+			for _, fam in ipairs({"glass", "light", "fence", "doors"}) do
 				if families[fam] and (not only or only == fam) then
 					res[fam] = list_of(families[fam])
 					total = total + #families[fam]
@@ -328,7 +398,9 @@ llm.register_tool("suggest_palette", {
 			end
 			res.notes = "Roofs: stairs with climbs toward the ridge (low side out), slabs on the ridge, stair_outer/"
 				.. "stair_inner at hip corners. Mix 2-3 contrasting materials: frame/trim around walls, a different "
-				.. "floor and roof. Torches: use attach (and wall_variant on walls, if listed)."
+				.. "floor and roof. Torches: use attach (and wall_variant on walls, if listed). Doors and beds "
+				.. "marked place_item: place them with place_item (facing = the side you walk in from / the foot end) "
+				.. "into a free space (doors 2 high)."
 
 			return res
 		end

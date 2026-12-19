@@ -17,10 +17,11 @@ llm.place = place
 -- Multi-node classification, built once all mods are loaded:
 --   parts[node] = item to place instead (nil value text = no single item known)
 --   multi[node] = true for nodes that are a whole item but place more nodes (beds:bed_bottom)
-local parts, multi
+--   items[item] = "door" | "bed": the whole items of the parts above
+local parts, multi, items
 local function classify()
 	if parts then return end
-	parts, multi = {}, {}
+	parts, multi, items = {}, {}, {}
 	for name, def in pairs(core.registered_nodes) do
 		local g = def.groups or {}
 		local drop = type(def.drop) == "string" and def.drop ~= "" and def.drop:match("^%S+") or nil
@@ -30,17 +31,26 @@ local function classify()
 			if hidden then
 				parts[name] = drop ~= name and drop or false
 				if drop and core.registered_nodes[drop] then multi[drop] = true end
+				if drop then items[drop] = "bed" end
 			else
 				multi[name] = true
+				items[name] = "bed"
 			end
 		elseif hidden and drop and drop ~= name and core.registered_items[drop]
 			and not core.registered_nodes[drop] then
 			-- a node only an item's on_place makes (door halves): placing it directly skips that logic
 			parts[name] = drop
+			items[drop] = items[drop] or ((g.door or 0) > 0 and "door" or "other")
 		end
 	end
 	-- the invisible upper half of minetest_game doors
 	if core.registered_nodes["doors:hidden"] then parts["doors:hidden"] = false end
+end
+
+-- items that must be placed with place_item: {item name = "door" | "bed" | "other"}
+function place.multi_items()
+	classify()
+	return items
 end
 
 -- why a node must not be placed directly by the build tools, or nil
