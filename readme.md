@@ -56,7 +56,7 @@ The model must support tool calling: OpenAI, Ollama (`http://localhost:11434/v1`
 Query: `get_player_info`, `get_pointed_node`, `get_worldedit_region` (if worldedit is installed), `get_node`,
 `get_area`, `get_surface_height`, `get_heightmap`, `find_nodes`, `list_nodes`, `search_items`, `list_mods`, `get_node_def`
 
-Build: `set_node`, `set_nodes`, `fill_area`, `remove_area`, `replace_in_area`, `build_layers` (ASCII blueprint), `teleport_player`
+Build: `set_node`, `set_nodes`, `fill_area`, `remove_area`, `replace_in_area`, `build_layers` (ASCII blueprint), `place_item` (doors, beds and other multi-node items via their own placement logic), `teleport_player`
 
 Shapes: `sphere`, `dome`, `cylinder`, `line`, `pyramid`, `walls`, `roof` (gable/hip/flat, uses stairs)
 

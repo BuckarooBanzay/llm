@@ -140,6 +140,8 @@ local function system_prompt(playername)
 	add_line("- torches, signs, ladders: attach = direction of the solid node they hang on (down = floor; wall and "
 		.. "ceiling torch nodes are picked for you)")
 	add_line("- logs: axis. chests, furnaces: facing = their front. Fences and walls connect by themselves.")
+	add_line("- doors, beds and other multi-node items: place_item with the item name (doors:door_wood), facing = "
+		.. "the side you walk in from (doors) or the foot end (beds); never place their parts (_a/_b, doors:hidden)")
 	add_line("- Build results list placed orientations as 'oriented' and warn about stairs and furniture that look "
 		.. "backwards: check them and fix what is wrong.")
 

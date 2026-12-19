@@ -83,6 +83,9 @@ function util.node_name(name, argname)
 	if alias then name = alias end
 	if name == "air" then return name end
 	if name == "ignore" or not core.registered_nodes[name] then
+		if core.registered_items[name] then
+			util.fail("'%s' is an item, not a node: place doors, beds and similar items with place_item", name)
+		end
 		util.fail("unknown node '%s' (use search_items or list_nodes to find valid names)", name)
 	end
 	return name

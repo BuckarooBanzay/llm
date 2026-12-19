@@ -50,6 +50,16 @@ function Entry:add_node(pos)
 	self.size = self.size + 1
 end
 
+-- record a node state taken earlier (for changes made by code that does not go through the build tools,
+-- e.g. an item's on_place); only the first state recorded for a position counts
+function Entry:add_node_snapshot(pos, node)
+	local h = core.hash_node_position(pos)
+	if self.seen[h] then return end
+	self.seen[h] = true
+	self.parts[#self.parts + 1] = {type = "node", pos = vector.copy(pos), node = node}
+	self.size = self.size + 1
+end
+
 function undo.commit(entry)
 	if #entry.parts == 0 then return end
 	entry.seen = nil

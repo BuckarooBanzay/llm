@@ -66,6 +66,9 @@ local function parse_dir(v, argname)
 	return DIRS[parse_dir_name(v, argname)]
 end
 
+rotation.DIRS = DIRS
+rotation.parse_dir_name = parse_dir_name
+
 ---------------------------------------------------------------------------------------------------
 -- node classification
 
