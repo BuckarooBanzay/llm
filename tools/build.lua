@@ -18,11 +18,14 @@ local function set_list_attached(playername, list, notes, label)
 		return node and node.name
 	end)
 	local res = llm.vm.set_list(playername, list, {label = label})
-	res.warnings = warnings
+	if warnings then
+		res.warnings = rotation.add_warnings({warnings = warnings}, res.warnings).warnings
+	end
 	res.notes = rotation.notes_list(notes)
 	if #list == 1 and list[1].name then
 		res.placed = list[1].name
 		res.orientation = rotation.describe(list[1].name, list[1].param2)
+		res.oriented = nil
 	end
 	return res
 end
@@ -271,7 +274,9 @@ llm.register_tool("build_layers", {
 				return entry[1], entry[2]
 			end
 		end, {label = "build_layers"}), notes)
-		res.warnings = warnings
+		if warnings then
+			res.warnings = rotation.add_warnings({warnings = warnings}, res.warnings).warnings
+		end
 		return res
 	end,
 })

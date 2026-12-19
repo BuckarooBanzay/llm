@@ -18,6 +18,8 @@ vm.get_cid = get_cid
 -- fn(x, y, z, cur_cid, cur_param2) returns node name (or nil to keep) and optional param2 (default 0)
 -- opts.undo: existing undo entry to add to (otherwise a new one is committed), opts.label: undo label,
 -- opts.no_limit: skip the llm.max_volume check (caller enforces its own limit)
+-- opts.tracker: rotation tracker to collect the oriented nodes in; without one the result gets 'oriented' and
+-- orientation warnings right away
 function vm.write(playername, p1, p2, fn, opts)
 	opts = opts or {}
 	local minp, maxp = vector.sort(p1, p2)
@@ -38,6 +40,7 @@ function vm.write(playername, p1, p2, fn, opts)
 
 	local entry = opts.undo or llm.undo.begin(playername, opts.label)
 	entry:add_box(minp, maxp, data, param2, area)
+	local tracker = opts.tracker or llm.rotation.tracker()
 
 	local changed, protected, unloaded = 0, 0, 0
 	local pos = vector.new(0, 0, 0)
@@ -51,15 +54,20 @@ function vm.write(playername, p1, p2, fn, opts)
 					np2 = np2 or 0
 					if data[vi] == ignore then
 						unloaded = unloaded + 1
-					elseif data[vi] ~= cid or param2[vi] ~= np2 then
-						pos.x, pos.y, pos.z = x, y, z
-						if check_protection and core.is_protected(pos, playername) then
-							protected = protected + 1
-						else
-							data[vi] = cid
-							param2[vi] = np2
-							changed = changed + 1
+					else
+						local placed = true
+						if data[vi] ~= cid or param2[vi] ~= np2 then
+							pos.x, pos.y, pos.z = x, y, z
+							if check_protection and core.is_protected(pos, playername) then
+								protected = protected + 1
+								placed = false
+							else
+								data[vi] = cid
+								param2[vi] = np2
+								changed = changed + 1
+							end
 						end
+						if placed then tracker:add_cid(cid, np2, x, y, z) end
 					end
 				end
 				vi = vi + 1
@@ -80,6 +88,7 @@ function vm.write(playername, p1, p2, fn, opts)
 	local res = {changed = changed, minp = util.pos_table(minp), maxp = util.pos_table(maxp)}
 	if protected > 0 then res.skipped_protected = protected end
 	if unloaded > 0 then res.skipped_unloaded = unloaded end
+	if not opts.tracker then tracker:finish(res) end
 	return res
 end
 
@@ -87,6 +96,7 @@ end
 function vm.set_list(playername, list, opts)
 	opts = opts or {}
 	local entry = opts.undo or llm.undo.begin(playername, opts.label)
+	local tracker = opts.tracker or llm.rotation.tracker()
 	local changed, protected, unloaded = 0, 0, 0
 	for _, n in ipairs(list) do
 		local name = util.node_name(n.name)
@@ -95,10 +105,13 @@ function vm.set_list(playername, list, opts)
 			unloaded = unloaded + 1
 		elseif core.is_protected(n.pos, playername) then
 			protected = protected + 1
-		elseif cur.name ~= name or cur.param2 ~= (n.param2 or 0) then
-			entry:add_node(n.pos)
-			core.set_node(n.pos, {name = name, param2 = n.param2 or 0})
-			changed = changed + 1
+		else
+			if cur.name ~= name or cur.param2 ~= (n.param2 or 0) then
+				entry:add_node(n.pos)
+				core.set_node(n.pos, {name = name, param2 = n.param2 or 0})
+				changed = changed + 1
+			end
+			tracker:add(name, n.param2 or 0, n.pos.x, n.pos.y, n.pos.z)
 		end
 	end
 	if not opts.undo then
@@ -107,5 +120,6 @@ function vm.set_list(playername, list, opts)
 	local res = {changed = changed}
 	if protected > 0 then res.skipped_protected = protected end
 	if unloaded > 0 then res.skipped_unloaded = unloaded end
+	if not opts.tracker then tracker:finish(res) end
 	return res
 end

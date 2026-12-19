@@ -104,6 +104,8 @@ local function system_prompt(playername)
 			.. "fence gates/panes along = x or z, the fence line; torches/signs/ladders attach = direction of the solid "
 			.. "node they hang on (down = floor; wall/ceiling torch nodes are picked for you); logs axis; chests and "
 			.. "furnaces facing = their front; fences and walls connect by themselves and need nothing. "
+			.. "Build results list what was placed in which orientation ('oriented') and warn about stairs and "
+			.. "furniture that look backwards: check them and fix what is wrong. "
 		.. "Build next to the player (not on top of them) unless told otherwise. "
 		.. "After building something larger, look at it with render_view and fix what is wrong. "
 		.. "Every change can be reverted with the undo tool. Keep answers short."

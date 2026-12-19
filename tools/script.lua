@@ -420,6 +420,7 @@ local function commit(playername, ctx)
 
 	local names, param2 = ctx.names, ctx.param2
 	local entry = llm.undo.begin(playername, "build_script")
+	local tracker = llm.rotation.tracker()
 	local res = {changed = 0}
 	local protected, unloaded = 0, 0
 	for _, c in pairs(chunks) do
@@ -427,7 +428,7 @@ local function commit(playername, ctx)
 			local h = hash(x, y, z)
 			local name = names[h]
 			if name then return name, param2[h] end
-		end, {undo = entry, no_limit = true})
+		end, {undo = entry, no_limit = true, tracker = tracker})
 		res.changed = res.changed + r.changed
 		protected = protected + (r.skipped_protected or 0)
 		unloaded = unloaded + (r.skipped_unloaded or 0)
@@ -445,6 +446,8 @@ local function commit(playername, ctx)
 
 	if protected > 0 then res.skipped_protected = protected end
 	if unloaded > 0 then res.skipped_unloaded = unloaded end
+	-- after all chunks are written, so the checks see the whole build
+	tracker:finish(res)
 	return res
 end
 
@@ -543,7 +546,9 @@ llm.register_tool("build_script", {
 		result.maxp = {x = b.maxx, y = b.maxy, z = b.maxz}
 		result.skipped_protected = res.skipped_protected
 		result.skipped_unloaded = res.skipped_unloaded
+		result.oriented = res.oriented
 		result.warnings = warnings
+		llm.rotation.add_warnings(result, res.warnings)
 		result.notes = llm.rotation.notes_list(ctx.notes)
 		return result
 	end,

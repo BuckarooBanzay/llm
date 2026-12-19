@@ -126,7 +126,8 @@ llm.register_tool("get_node", {
 })
 
 llm.register_tool("get_area", {
-	description = "Read all nodes in a box (max " .. MAX_AREA .. " nodes). Returns a palette and, per y layer, "
+	description = "Read all nodes in a box (max " .. MAX_AREA .. " nodes). Returns a palette (oriented nodes get one "
+		.. "entry per orientation, e.g. 'stairs:stair_wood climbs=north') and, per y layer, "
 		.. "one row per z (from minp.z to maxp.z); each row lists x from minp.x to maxp.x as run-length "
 		.. "'paletteIndex*count' entries separated by spaces.",
 	parameters = {
@@ -144,14 +145,28 @@ llm.register_tool("get_area", {
 		local e1, e2 = manip:read_from_map(minp, maxp)
 		local area = VoxelArea:new({MinEdge = e1, MaxEdge = e2})
 		local data = manip:get_data()
+		local p2data = manip:get_param2_data()
 
-		local palette, index = {}, {}
-		local function pal(cid)
-			local i = index[cid]
+		-- one palette entry per node and orientation ("stairs:stair_wood climbs=north")
+		local palette, index, labels = {}, {}, {}
+		local label = llm.rotation.label
+		local function pal(cid, param2)
+			local by_p2 = labels[cid]
+			if not by_p2 then
+				by_p2 = {name = core.get_name_from_content_id(cid)}
+				labels[cid] = by_p2
+			end
+			local key = by_p2[param2]
+			if key == nil then
+				local l = label(by_p2.name, param2)
+				key = l and (by_p2.name .. " " .. l) or by_p2.name
+				by_p2[param2] = key
+			end
+			local i = index[key]
 			if not i then
-				palette[#palette + 1] = core.get_name_from_content_id(cid)
+				palette[#palette + 1] = key
 				i = #palette - 1
-				index[cid] = i
+				index[key] = i
 			end
 			return i
 		end
@@ -163,7 +178,8 @@ llm.register_tool("get_area", {
 				local runs = {}
 				local last, count = nil, 0
 				for x = minp.x, maxp.x do
-					local p = pal(data[area:index(x, y, z)])
+					local vi = area:index(x, y, z)
+					local p = pal(data[vi], p2data[vi])
 					if p == last then
 						count = count + 1
 					else

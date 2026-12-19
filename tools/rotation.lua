@@ -162,12 +162,19 @@ local function note(notes, msg)
 	if notes then notes[msg] = true end
 end
 
+local MAX_NOTES = 12
+
 -- sorted list of collected notes, nil if there are none
 function rotation.notes_list(notes)
 	local list = {}
 	for msg in pairs(notes or {}) do list[#list + 1] = msg end
 	if #list == 0 then return nil end
 	table.sort(list)
+	if #list > MAX_NOTES then
+		local more = #list - MAX_NOTES
+		for i = #list, MAX_NOTES + 1, -1 do list[i] = nil end
+		list[#list + 1] = ("... and %d more"):format(more)
+	end
 	return list
 end
 
@@ -255,6 +262,15 @@ function rotation.resolve(name, spec, notes)
 			local v, err = wm_variant(name, base % 8)
 			if not v then util.fail(err) end
 			name = v
+		end
+		-- explain a raw param2 on an orientable node in the orientation arguments
+		if spec.param2 ~= nil and kind and not connects(def) then
+			local d = rotation.describe(name, base)
+			local l = rotation.label(name, base)
+			if l then
+				note(notes, ("param2=%d on '%s' = %s%s"):format(base, name, l,
+					d.rotation and "" or " (you can pass that instead of param2)"))
+			end
 		end
 		return name, base
 	end
@@ -385,6 +401,11 @@ function rotation.describe(name, param2)
 	local kind = def and KIND[def.paramtype2]
 	if not kind then return nil end
 	if connects(def) then return nil end
+	-- full blocks with a fixed place_param2 (minetest_game planks): the rotation only turns the texture
+	if kind ~= "wallmounted" and def.place_param2 ~= nil and (def.drawtype or "normal") == "normal"
+		and def.on_place ~= core.rotate_node then
+		return nil
+	end
 	local rot = param2 % SIZE[kind]
 	if kind == "wallmounted" then
 		local surface = WM_DIR[rot]
@@ -399,6 +420,16 @@ function rotation.describe(name, param2)
 		if is_stair(name, def) then res.climbs = opposite(facing) end
 		return res
 	end
+	-- logs/pillars (placed with core.rotate_node) only care about the axis
+	if kind == "facedir" and def.on_place == core.rotate_node then
+		if rot < 4 or (rot >= 20 and rot < 24) then return {axis = "y"} end
+		if rot < 12 then return {axis = "z"} end
+		if rot < 20 then return {axis = "x"} end
+	end
+	if is_slab(name, def) then
+		if kind == "4dir" or rot < 4 then return nil end
+		if rot >= 20 and rot < 24 then return {upside_down = true} end
+	end
 	if kind == "4dir" or rot < 4 then
 		return horizontal(rot % 4)
 	end
@@ -406,14 +437,233 @@ function rotation.describe(name, param2)
 		return horizontal((4 - (rot - 20)) % 4, true)
 	end
 	if rot >= 24 then return nil end
-	-- logs/pillars (placed with core.rotate_node) only care about the axis
-	if def.on_place == core.rotate_node then
-		return {axis = rot < 12 and "z" or "x"}
-	end
 	-- the values rotation.resolve produces for facing up/down; anything else is a custom rotation
 	if rot == 4 then return {facing = "up"} end
 	if rot == 8 then return {facing = "down"} end
 	return {rotation = rot}
+end
+
+-- short text of a placed node's orientation in the argument names ("climbs=north upside_down",
+-- "attach=down"), nil if it has none
+local label_cache = {}
+function rotation.label(name, param2)
+	local c = label_cache[name]
+	if not c then
+		c = {}
+		label_cache[name] = c
+	end
+	local l = c[param2]
+	if l == nil then
+		local d = rotation.describe(name, param2)
+		local parts = {}
+		if d then
+			if d.climbs then
+				parts[#parts + 1] = "climbs=" .. d.climbs
+			elseif d.along then
+				parts[#parts + 1] = "along=" .. d.along
+			elseif d.facing then
+				parts[#parts + 1] = "facing=" .. d.facing
+			end
+			if d.axis then parts[#parts + 1] = "axis=" .. d.axis end
+			if d.attach then parts[#parts + 1] = "attach=" .. d.attach end
+			if d.upside_down then parts[#parts + 1] = "upside_down" end
+			if d.rotation then parts[#parts + 1] = "custom rotation " .. d.rotation end
+		end
+		l = #parts > 0 and table.concat(parts, " ") or false
+		c[param2] = l
+	end
+	return l or nil
+end
+
+---------------------------------------------------------------------------------------------------
+-- plausibility checks for stairs and furniture
+
+local FULL_DRAWTYPE = {
+	normal = true, glasslike = true, glasslike_framed = true, glasslike_framed_optional = true,
+	allfaces = true, allfaces_optional = true,
+}
+
+-- a full, walkable cube
+local function full_solid(name)
+	local def = name and core.registered_nodes[name]
+	return def ~= nil and def.walkable ~= false and FULL_DRAWTYPE[def.drawtype or "normal"] == true
+end
+
+-- air, plants and other nodes you can walk through
+local function open(name)
+	local def = name and core.registered_nodes[name]
+	return def ~= nil and def.walkable == false
+end
+
+-- "stair", "furniture" or false: which check applies to a node
+local check_cache = {}
+local function check_kind(name)
+	local c = check_cache[name]
+	if c ~= nil then return c end
+	c = false
+	local def = core.registered_nodes[name]
+	local kind = def and KIND[def.paramtype2]
+	if (kind == "facedir" or kind == "4dir") and not connects(def) and not is_thin(name, def)
+		and not is_slab(name, def) and def.on_place ~= core.rotate_node then
+		if is_stair(name, def) then
+			-- corner stairs have their own shape rules
+			if not (name:find("_outer", 1, true) or name:find("_inner", 1, true) or name:find("corner", 1, true)) then
+				c = "stair"
+			end
+		elseif def.drawtype == "nodebox" or def.drawtype == "mesh" or def.on_construct then
+			c = "furniture"
+		end
+	end
+	check_cache[name] = c
+	return c
+end
+
+-- direction of the back (the high side of a stair) of an upright facedir/4dir node, nil otherwise
+local function back_dir(name, param2)
+	local def = core.registered_nodes[name]
+	local kind = def and KIND[def.paramtype2]
+	if kind ~= "facedir" and kind ~= "4dir" then return nil end
+	local rot = param2 % SIZE[kind]
+	if kind == "facedir" and rot >= 4 then return nil end
+	return core.facedir_to_dir(rot % 4)
+end
+
+local HORIZONTAL = {"north", "south", "east", "west"}
+
+local function world_get(pos)
+	local node = core.get_node_or_nil(pos)
+	if node then return node.name, node.param2 end
+end
+
+-- an upright, straight stair at pos
+local function step_at(get, x, y, z)
+	local name, param2 = get(vector.new(x, y, z))
+	return name ~= nil and check_kind(name) == "stair" and back_dir(name, param2 or 0) ~= nil
+end
+
+-- Check stairs and furniture (facedir nodeboxes/meshes, chests, furnaces) for orientations that are
+-- probably wrong. entries: list of {pos=, name=, param2=}; get(pos) -> name, param2 (default: the world).
+-- Returns a list of warnings or nil.
+function rotation.check_orientation(entries, get)
+	get = get or world_get
+	local warnings, more = {}, 0
+	local function warn(msg)
+		if #warnings < 8 then warnings[#warnings + 1] = msg else more = more + 1 end
+	end
+	for _, e in ipairs(entries or {}) do
+		local kind = check_kind(e.name)
+		local back = kind and back_dir(e.name, e.param2 or 0)
+		if back then
+			local p = e.pos
+			local behind = get(vector.add(p, back))
+			local before = get(vector.subtract(p, back))
+			if kind == "stair" then
+				local climbs = dir_name(back)
+				-- where the neighbouring steps of the flight rise to
+				local rises, ok = {}, false
+				for _, d in ipairs(HORIZONTAL) do
+					local v = DIRS[d]
+					if step_at(get, p.x + v.x, p.y + 1, p.z + v.z) or step_at(get, p.x - v.x, p.y - 1, p.z - v.z) then
+						rises[#rises + 1] = d
+						if d == climbs then ok = true end
+					end
+				end
+				if #rises > 0 then
+					if not ok then
+						warn(("%s at %s climbs %s, but the neighbouring steps rise toward %s: use climbs=\"%s\"")
+							:format(e.name, pos_str(p), climbs, table.concat(rises, "/"), rises[1]))
+					end
+				elseif full_solid(before) and open(behind) then
+					local o = opposite(climbs)
+					warn(("%s at %s climbs %s into open space, its low side faces the solid %s (%s of it): "
+						.. "use climbs=\"%s\" to lead up onto it"):format(e.name, pos_str(p), climbs, before, o, o))
+				end
+			elseif full_solid(before) and open(behind) then
+				local facing = opposite(dir_name(back))
+				warn(("%s at %s faces %s straight into the solid %s while its back is open: use facing=\"%s\"?")
+					:format(e.name, pos_str(p), facing, before, dir_name(back)))
+			end
+		end
+	end
+	if more > 0 then warnings[#warnings + 1] = ("... and %d more"):format(more) end
+	return #warnings > 0 and warnings or nil
+end
+
+-- append warnings to res.warnings
+function rotation.add_warnings(res, list)
+	if not list or #list == 0 then return res end
+	res.warnings = res.warnings or {}
+	for _, w in ipairs(list) do res.warnings[#res.warnings + 1] = w end
+	return res
+end
+
+---------------------------------------------------------------------------------------------------
+-- tracker: collects the oriented nodes a build places, for the summary and the checks
+
+local MAX_CHECK = 8192
+local MAX_SUMMARY = 16
+
+local Tracker = {}
+Tracker.__index = Tracker
+
+function rotation.tracker()
+	return setmetatable({counts = {}, entries = {}}, Tracker)
+end
+
+local oriented_cache = {}
+local function orientable(name)
+	local o = oriented_cache[name]
+	if o == nil then
+		local def = core.registered_nodes[name]
+		o = def ~= nil and KIND[def.paramtype2] ~= nil and not connects(def)
+		oriented_cache[name] = o
+	end
+	return o
+end
+
+function Tracker:add(name, param2, x, y, z)
+	if not orientable(name) then return end
+	local l = rotation.label(name, param2)
+	if not l then return end
+	local c = self.counts[name]
+	if not c then
+		c = {}
+		self.counts[name] = c
+	end
+	c[l] = (c[l] or 0) + 1
+	if check_kind(name) and #self.entries < MAX_CHECK then
+		self.entries[#self.entries + 1] = {pos = vector.new(x, y, z), name = name, param2 = param2}
+	end
+end
+
+local cid_names = {}
+function Tracker:add_cid(cid, param2, x, y, z)
+	local name = cid_names[cid]
+	if not name then
+		name = core.get_name_from_content_id(cid)
+		cid_names[cid] = name
+	end
+	self:add(name, param2, x, y, z)
+end
+
+-- After the build is written: res.oriented = {node = {orientation = count}}, warnings for implausible
+-- stairs and furniture (checked against the world, or get(pos) -> name, param2)
+function Tracker:finish(res, get)
+	local names = {}
+	for name in pairs(self.counts) do names[#names + 1] = name end
+	if #names > 0 then
+		table.sort(names)
+		local out = {}
+		for i, name in ipairs(names) do
+			if i > MAX_SUMMARY then
+				out["..."] = ("%d more node types"):format(#names - MAX_SUMMARY)
+				break
+			end
+			out[name] = self.counts[name]
+		end
+		res.oriented = out
+	end
+	return rotation.add_warnings(res, rotation.check_orientation(self.entries, get))
 end
 
 -- how to orient node 'name', for get_node_def

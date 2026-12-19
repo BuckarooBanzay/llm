@@ -185,8 +185,10 @@ local function render_text(v, get)
 		util.fail("text view too large (%dx%d, max %d cells): use a smaller box", v.cols, v.rows, MAX_TEXT_CELLS)
 	end
 	local chars, legend, used, next_char = {}, {}, {}, 1
-	local function char_for(name)
-		local ch = chars[name]
+	local function char_for(name, param2)
+		local l = llm.rotation.label(name, param2 or 0)
+		local key = l and (name .. " " .. l) or name
+		local ch = chars[key]
 		if ch then return ch end
 		-- prefer the first letter of the item name
 		local first = (name:match(":(.)") or name:sub(1, 1))
@@ -200,8 +202,8 @@ local function render_text(v, get)
 		end
 		ch = ch or "?"
 		used[ch] = true
-		chars[name] = ch
-		legend[ch] = name
+		chars[key] = ch
+		legend[ch] = key
 		return ch
 	end
 
@@ -215,9 +217,9 @@ local function render_text(v, get)
 			local x, y, z = v.start(c, r)
 			local ch = "."
 			for _ = 1, v.depth do
-				local name = get(x, y, z)
+				local name, param2 = get(x, y, z)
 				if not is_empty(name) then
-					ch = char_for(name)
+					ch = char_for(name, param2)
 					break
 				end
 				x, y, z = x + dx, y + dy, z + dz
@@ -228,7 +230,8 @@ local function render_text(v, get)
 		lines[#lines + 1] = label .. (" "):rep(label_w - #label) .. " " .. table.concat(row)
 	end
 	return {
-		view = v.axes .. ". '.' = empty (air) all the way through, otherwise the nearest node.",
+		view = v.axes .. ". '.' = empty (air) all the way through, otherwise the nearest node. Oriented nodes "
+			.. "get one character per orientation (see legend).",
 		legend = legend,
 		grid = table.concat(lines, "\n"),
 	}

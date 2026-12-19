@@ -79,6 +79,14 @@ neighbouring solid node (lights prefer the floor, signs and ladders a wall); `se
 `build_script` warn when one is attached to a non-solid node. Fences, walls and connected panes have no orientation:
 orientation arguments for them are ignored with a note.
 
+Orientation feedback: every build tool reports the oriented nodes it placed as `oriented`
+(`{"stairs:stair_wood": {"climbs=north": 8}}`), and after writing checks them against the world. A stair warns when
+the neighbouring steps of its flight rise in another direction, or (without a flight) when its low side faces a solid
+block while its high side is open; chests, furnaces and other facedir nodeboxes/meshes warn when their front faces a
+solid block while their back is open. A raw `param2` on an orientable node gets a note with its meaning
+(`param2=1 on 'stairs:stair_wood' = climbs=east`). `get_area` and the text views of `render_view` give each
+orientation of a node its own palette entry or legend character.
+
 Script: `build_script` runs model-written Lua in a sandbox that can only plan nodes (`set`, `fill`, `box`, `walls`,
 `clear`, `line`, `sphere`, `cylinder`) and read the world (`get`, `ground`, `exists`), in coordinates relative to an
 optional `origin`. The plan is written in one undoable step when the script finishes; if it fails, nothing is built.
