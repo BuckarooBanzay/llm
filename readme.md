@@ -135,6 +135,18 @@ Undo: `undo` reverts the last build changes of the player. Snapshots are kept in
 
 Admin: `run_lua` runs arbitrary, **unsandboxed** Lua code. It is only offered to players with the `server` privilege. Its `set_node`/`build` helpers can be undone; direct `core.*` calls cannot.
 
+## Game and world notes
+
+Games and worlds can give the model standing instructions in a `BUILD_AGENT.md` file (Markdown, read at startup):
+
+* `<gamepath>/BUILD_AGENT.md`: notes on the game, e.g. its node name prefixes or how its doors work. Shipped with
+  the game. When a game has none, `<modpath>/games/<gameid>.md` of this mod is used instead.
+* `<worldpath>/BUILD_AGENT.md`: notes on the world, e.g. its building style, road materials or areas to keep clear.
+
+They are added to the system prompt as `# Game notes` and `# World notes`, before `llm.system_prompt`, so the more
+specific text comes later. Each file is cut at 8000 bytes; keep them short, they are sent with every request. The
+name is not `AGENTS.md` so that coding agents working on a game's code don't mistake it for their instructions.
+
 ## Skills
 
 Skills are short guides for one kind of build. Built in: `house`, `tower`, `bridge_road` (roads, paths, bridges),

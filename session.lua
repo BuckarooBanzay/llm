@@ -188,6 +188,18 @@ local function system_prompt(playername, reloaded)
 	add_line("- undo reverts the player's last build step (shared with their other chats). Only undo your own "
 		.. "mistakes, and say so.")
 
+	local notes = llm.notes()
+	if notes.game then
+		add_line("")
+		add_line("# Game notes")
+		add_line(notes.game)
+	end
+	if notes.world then
+		add_line("")
+		add_line("# World notes")
+		add_line(notes.world)
+	end
+
 	if cfg.system_prompt ~= "" then
 		add_line("")
 		add_line("# Server instructions")
