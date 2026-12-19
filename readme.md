@@ -38,6 +38,7 @@ Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
 | `llm.max_images` | 2 | Number of most recent images sent with each request |
 | `llm.hud` | true | Show running sessions in the HUD |
 | `llm.notify_sound` | | Sound played when a session finishes while the window is closed, e.g. `default_dug_node` |
+| `llm.skill_mode` | `hint` | How skills reach the model: `tool`, `hint` or `auto` (see [Skills](#skills)) |
 | `llm.extra_headers` | | Extra headers, `Name: value` pairs separated by `;`. Placeholders: `{session}` (stable id of the chat tab), `{player}` |
 
 For `opencode.ai` endpoints the `x-opencode-session: {session}` header is sent automatically (unless `llm.extra_headers` sets it).
@@ -124,6 +125,50 @@ Undo: `undo` reverts the last build changes of the player. Snapshots are kept in
 
 Admin: `run_lua` runs arbitrary, **unsandboxed** Lua code. It is only offered to players with the `server` privilege. Its `set_node`/`build` helpers can be undone; direct `core.*` calls cannot.
 
+## Skills
+
+Skills are short guides for one kind of build (built in: `house`, `tower`). The system prompt lists only their names
+and descriptions, so it stays the same and cacheable; the model reads a skill's text with the `load_skill` tool when a
+task matches. A skill stays loaded for the whole chat: when the history is trimmed (`llm.max_history`), skills loaded
+in the dropped messages are added to the system prompt instead.
+
+`llm.skill_mode` decides how the matching skills are chosen:
+
+* `tool`: the model decides alone (one extra request per skill).
+* `hint` (default): skills whose keywords occur in a message and are not loaded yet are named in its
+  `[context: ...]` line; the model still loads them itself.
+* `auto`: those skills are attached to the message right away (no extra request; for models that rarely call
+  `load_skill` on their own). The chat window shows an info line with the attached skills.
+
+Keywords match whole words, case-insensitive, also with a plural ending (`towers`).
+
+Skill files are Markdown with a header, read at startup from `<modpath>/skills/*.md` and `<worldpath>/llm_skills/*.md`
+(world files replace built-in skills of the same name):
+
+```markdown
+---
+name: bridge
+description: Bridges over rivers and gaps: deck, railings, supports, ramps
+keywords: bridge, viaduct
+requires: stairs
+---
+## Plan
+- ...
+```
+
+`name` defaults to the file name, `requires` lists mods that must be installed and `privs` the privileges a player
+needs (both optional). Keep the text below about 6000 bytes (tool results are cut at 8000). Other mods register
+skills with Lua:
+
+```lua
+llm.register_skill("mesecons_basics", {
+	description = "Mesecons circuits: wires, switches, lamps, pistons",
+	keywords = {"mesecon", "circuit", "piston"},
+	requires = {"mesecons"},
+	body = [[...]],
+})
+```
+
 ## Adding tools from other mods
 
 ```lua
@@ -135,7 +180,7 @@ llm.register_tool("my_tool", {
 		required = { "pos" },
 	},
 	privs = { interact = true }, -- optional
-	func = function(playername, args)
+	func = function(playername, args, ctx) -- ctx.session: the chat session (nil outside the agent loop)
 		local pos = llm.util.pos(args.pos) -- raises a clean error on invalid input
 		return { result = "..." } -- table (sent as JSON) or string; error() to fail
 	end,

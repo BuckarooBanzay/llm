@@ -4,6 +4,13 @@ local function num(key, default)
 	return tonumber(s:get(key)) or default
 end
 
+local SKILL_MODES = {tool = true, hint = true, auto = true}
+
+local function skill_mode()
+	local mode = (s:get("llm.skill_mode") or ""):trim():lower()
+	return SKILL_MODES[mode] and mode or "hint"
+end
+
 -- settings are read on each call so changes via /set apply immediately
 function llm.config()
 	local endpoint = (s:get("llm.endpoint") or "https://api.openai.com/v1"):trim()
@@ -31,6 +38,7 @@ function llm.config()
 		script_max_nodes = num("llm.script_max_nodes", 262144),
 		hud = s:get_bool("llm.hud", true),
 		notify_sound = (s:get("llm.notify_sound") or ""):trim(),
+		skill_mode = skill_mode(),
 	}
 end
 

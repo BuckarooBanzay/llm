@@ -32,6 +32,7 @@ function session.new(playername, pdata)
 		uid = new_uid(),
 		title = "Chat " .. pdata.next_id,
 		messages = {},
+		skills = {}, -- names of the skills loaded in this chat -> true
 	}
 	pdata.next_id = pdata.next_id + 1
 	pdata.sessions[#pdata.sessions + 1] = s
@@ -47,6 +48,7 @@ function session.get_pdata(playername)
 	for _, s in ipairs(pdata.sessions) do
 		-- sessions stored before uids existed
 		s.uid = s.uid or new_uid()
+		s.skills = s.skills or {}
 	end
 	if #pdata.sessions == 0 then
 		session.new(playername, pdata)
@@ -80,7 +82,8 @@ end
 
 -- The system prompt is kept stable (no player position etc.) so providers with prompt caching can reuse
 -- the request prefix; changing state goes into the [context: ...] line of each user message instead.
-local function system_prompt(playername)
+-- reloaded: names of loaded skills whose text was trimmed from the history (added at the end)
+local function system_prompt(playername, reloaded)
 	local cfg = llm.config()
 	local game = core.get_game_info and core.get_game_info()
 	local game_name = game and (game.title or game.id) or "unknown"
@@ -160,6 +163,24 @@ local function system_prompt(playername)
 		for _, e in ipairs(extras) do add_line(e) end
 	end
 
+	local skills = has_tool("load_skill") and llm.list_skills(playername) or {}
+	if #skills > 0 then
+		add_line("")
+		add_line("# Skills")
+		add_line("Skills are guides for specific kinds of builds. When a task matches one, load it with load_skill "
+			.. "before you start and follow it (once per chat; combine several if needed).")
+		if cfg.skill_mode == "hint" then
+			add_line("The [context: ...] line names skills whose keywords occur in the message; load them unless "
+				.. "they clearly do not fit.")
+		elseif cfg.skill_mode == "auto" then
+			add_line("Skills whose keywords occur in a message are attached to it as '# Skill: <name>'; follow "
+				.. "them unless they clearly do not fit. Load others with load_skill.")
+		end
+		for _, skill in ipairs(skills) do
+			add_line("- " .. skill.name .. ": " .. skill.description)
+		end
+	end
+
 	add_line("")
 	add_line("# Errors and undo")
 	add_line("- Protected area: choose another spot or tell the player. 'area too large': split the job.")
@@ -172,6 +193,16 @@ local function system_prompt(playername)
 		add_line(cfg.system_prompt)
 	end
 
+	if reloaded and #reloaded > 0 then
+		add_line("")
+		add_line("# Loaded skills")
+		add_line("These skills were loaded earlier in this chat (the messages are no longer shown):")
+		for _, name in ipairs(reloaded) do
+			add_line("")
+			add_line(llm.skill_text(name))
+		end
+	end
+
 	add_line("")
 	add_line("# Replies")
 	add_line("Plain text, 1-3 short sentences: say what you built and where (coordinates). No long lists. "
@@ -179,22 +210,42 @@ local function system_prompt(playername)
 	return table.concat(L, "\n")
 end
 
--- one line describing the player's current situation, stored with each user message
-local function player_context(playername)
+-- one line describing the player's current situation, stored with each user message.
+-- hints: names of matching skills that are not loaded yet
+local function player_context(playername, hints)
+	local parts = {}
 	local player = core.get_player_by_name(playername)
-	if not player then return nil end
-	local parts = {
-		"player at " .. core.pos_to_string(vector.round(player:get_pos())),
-		"facing " .. util.cardinal(player:get_look_dir()),
-	}
-	local pointed_tool = llm.tools.get_pointed_node
-	if pointed_tool then
-		local ok, info = pcall(pointed_tool.func, playername, {range = 20})
-		if ok and type(info) == "table" and info.name and info.pos then
-			parts[#parts + 1] = ("pointing at %s %s"):format(info.name, core.pos_to_string(info.pos))
+	if player then
+		parts[#parts + 1] = "player at " .. core.pos_to_string(vector.round(player:get_pos()))
+		parts[#parts + 1] = "facing " .. util.cardinal(player:get_look_dir())
+		local pointed_tool = llm.tools.get_pointed_node
+		if pointed_tool then
+			local ok, info = pcall(pointed_tool.func, playername, {range = 20})
+			if ok and type(info) == "table" and info.name and info.pos then
+				parts[#parts + 1] = ("pointing at %s %s"):format(info.name, core.pos_to_string(info.pos))
+			end
 		end
 	end
+	if hints and #hints > 0 then
+		parts[#parts + 1] = "matching skills: " .. table.concat(hints, ", ") .. " (load_skill)"
+	end
+	if #parts == 0 then return nil end
 	return "[context: " .. table.concat(parts, ", ") .. "]"
+end
+
+-- skills whose text is part of the given messages (load_skill results, skills attached to user messages)
+local function visible_skills(msgs, start)
+	local seen = {}
+	for k = start, #msgs do
+		local m = msgs[k]
+		if m.role == "tool" and m.name == "load_skill" and not m.failed and type(m.content) == "string" then
+			local name = m.content:match("^# Skill: ([%w_%-]+)\n")
+			if name then seen[name] = true end
+		elseif m.role == "user" and m.skills then
+			for _, name in ipairs(m.skills) do seen[name] = true end
+		end
+	end
+	return seen
 end
 
 -- the messages sent to the API: system prompt + (trimmed) history
@@ -230,7 +281,20 @@ local function request_messages(playername, s)
 		end
 	end
 
-	local out = {{role = "system", content = system_prompt(playername)}}
+	-- skills loaded in messages that were trimmed away go into the system prompt; trimming already
+	-- changes the request prefix, so this costs no extra cache misses
+	local reloaded = {}
+	if start > 1 and s.skills and next(s.skills) then
+		local seen = visible_skills(msgs, start)
+		for name in pairs(s.skills) do
+			if not seen[name] and llm.skills[name] then
+				reloaded[#reloaded + 1] = name
+			end
+		end
+		table.sort(reloaded)
+	end
+
+	local out = {{role = "system", content = system_prompt(playername, reloaded)}}
 	local i = start
 	while i <= #msgs do
 		local m = msgs[i]
@@ -262,8 +326,15 @@ local function request_messages(playername, s)
 				out[#out + 1] = {role = "user", content = content}
 			end
 			i = j
-		elseif m.role == "user" and m.context then
-			out[#out + 1] = {role = "user", content = m.context .. "\n" .. (m.content or "")}
+		elseif m.role == "user" and (m.context or m.skills) then
+			local parts = {}
+			parts[#parts + 1] = m.context
+			for _, name in ipairs(m.skills or {}) do
+				local text = llm.skill_text(name)
+				if text then parts[#parts + 1] = text .. "\n# End of skill: " .. name end
+			end
+			parts[#parts + 1] = m.content or ""
+			out[#out + 1] = {role = "user", content = table.concat(parts, "\n")}
 			i = i + 1
 		elseif m.role ~= "tool" then
 			out[#out + 1] = {role = m.role, content = m.content or ""}
@@ -344,7 +415,7 @@ local function run_tools(playername, s, calls, i, iteration)
 		if s.cancel then
 			return run_tools(playername, s, calls, i, iteration)
 		end
-		local result, failed, image = llm.run_tool(playername, name, tc["function"].arguments)
+		local result, failed, image = llm.run_tool(playername, name, tc["function"].arguments, {session = s})
 		if image then
 			-- core.encode_base64 omits the "=" padding, which strict decoders reject
 			image = core.encode_base64(image)
@@ -410,7 +481,25 @@ function session.send(playername, s, text)
 	if #s.messages == 0 and s.title:find("^Chat %d+$") then
 		s.title = text:gsub("%s+", " "):sub(1, 24)
 	end
-	add(s, {role = "user", content = text, context = player_context(playername)})
+	-- skills whose keywords occur in the message: hinted at or attached (llm.skill_mode)
+	local mode = llm.config().skill_mode
+	local matched = {}
+	if mode ~= "tool" and llm.tools.load_skill then
+		s.skills = s.skills or {}
+		for _, name in ipairs(llm.match_skills(playername, text)) do
+			if not s.skills[name] then matched[#matched + 1] = name end
+		end
+	end
+	local attached
+	if mode == "auto" and #matched > 0 then
+		attached = matched
+		for _, name in ipairs(attached) do s.skills[name] = true end
+	end
+	add(s, {role = "user", content = text, context = player_context(playername, not attached and matched or nil),
+		skills = attached})
+	if attached then
+		add(s, {role = "info", content = "skills attached: " .. table.concat(attached, ", ")})
+	end
 	s.busy = true
 	s.cancel = nil
 	s.started = core.get_us_time()

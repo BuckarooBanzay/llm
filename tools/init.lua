@@ -11,8 +11,9 @@ local MAX_RESULT = 8000
 --   description = "...",
 --   parameters = { JSON schema object, properties = {...}, required = {...} },
 --   privs = { server = true }, -- optional, required privs (tool hidden otherwise)
---   func = function(playername, args) return result_table_or_string end, -- error() to fail
+--   func = function(playername, args, ctx) return result_table_or_string end, -- error() to fail
 -- }
+-- ctx = {session = <chat session>} when called by the agent loop (may be nil)
 function llm.register_tool(name, def)
 	assert(type(def.func) == "function", "tool " .. name .. " needs a func")
 	def.name = name
@@ -54,7 +55,7 @@ function llm.get_tool_defs(playername)
 end
 
 -- run a tool, returns result string and whether it failed
-function llm.run_tool(playername, name, arguments)
+function llm.run_tool(playername, name, arguments, ctx)
 	local def = llm.tools[name]
 	if not def then
 		return "error: unknown tool '" .. tostring(name) .. "'", true
@@ -77,7 +78,7 @@ function llm.run_tool(playername, name, arguments)
 		args = {}
 	end
 
-	local ok, res = pcall(def.func, playername, args)
+	local ok, res = pcall(def.func, playername, args, ctx)
 	if not ok then
 		core.log("action", "[llm] tool " .. name .. " failed for " .. playername .. ": " .. tostring(res))
 		return "error: " .. tostring(res), true

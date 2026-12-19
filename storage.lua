@@ -45,7 +45,7 @@ function llm.storage_save(playername, pdata)
 				stored[j] = c
 			end
 		end
-		sessions[i] = {id = s.id, uid = s.uid, title = s.title, messages = stored}
+		sessions[i] = {id = s.id, uid = s.uid, title = s.title, messages = stored, skills = s.skills}
 	end
 	storage:set_string(key(playername), core.serialize({
 		sessions = sessions,

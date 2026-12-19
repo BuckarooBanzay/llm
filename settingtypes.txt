@@ -57,3 +57,9 @@ llm.hud (Show progress HUD) bool true
 
 # Sound played when a session finishes while the chat window is closed, e.g. default_dug_node (empty = none)
 llm.notify_sound (Finish notification sound) string
+
+# How skills (task guides such as house or tower) reach the model:
+# tool = the model loads them itself with load_skill;
+# hint = also suggest the skills whose keywords occur in a message (in its [context: ...] line);
+# auto = attach the matching skills to the message right away (no extra request, for weaker models)
+llm.skill_mode (Skill selection) enum hint tool,hint,auto
