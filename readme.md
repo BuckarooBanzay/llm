@@ -157,7 +157,23 @@ requires: stairs
 ```
 
 `name` defaults to the file name, `requires` lists mods that must be installed and `privs` the privileges a player
-needs (both optional). Keep the text below about 6000 bytes (tool results are cut at 8000). Other mods register
+needs (both optional).
+
+A skill can add functions to `build_script`: a ```` ```lua helpers ```` block in the file (or `script` in
+`llm.register_skill`) runs in the same sandbox before the model's code in every `build_script` of a chat in which
+the skill is loaded, under the same limits. Its global functions, with the `--` comment lines directly above them,
+are listed at the end of the skill text, so the model knows their arguments. The built-in skills add
+`foundation` and `windows` (house) and `wall_stair`, `battlements` and `round_battlements` (tower):
+
+````markdown
+```lua helpers
+-- Pillar of node from y1 to y2 with a light on top.
+function lamp_post(x, z, y1, y2, node, light)
+	fill(x, y1, z, x, y2, z, node)
+	set(x, y2 + 1, z, light)
+end
+```
+```` Keep the text below about 6000 bytes (tool results are cut at 8000). Other mods register
 skills with Lua:
 
 ```lua

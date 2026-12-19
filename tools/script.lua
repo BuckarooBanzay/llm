@@ -343,8 +343,9 @@ local function make_safe_string()
 	return s
 end
 
--- Run the script in the sandbox with instruction, time and memory limits.
-local function run_sandboxed(fn, ctx)
+-- Run the script in the sandbox with instruction, time and memory limits. The functions in pre (skill
+-- helper scripts) run first, under the same limits.
+local function run_sandboxed(fn, ctx, pre)
 	local timeout = llm.config().script_timeout
 	local string_mt = getmetatable("")
 	local old_index = string_mt.__index
@@ -370,12 +371,24 @@ local function run_sandboxed(fn, ctx)
 		end
 	end
 
+	pre = pre or {}
+	local main = fn
+	if #pre > 0 then
+		main = function()
+			for _, p in ipairs(pre) do p() end
+			return fn()
+		end
+	end
+
 	-- compiled code does not call count hooks
-	if jit and jit.off then jit.off(fn, true) end
+	if jit and jit.off then
+		jit.off(fn, true)
+		for _, p in ipairs(pre) do jit.off(p, true) end
+	end
 
 	string_mt.__index = ctx.safe_string
 	debug.sethook(hook, "", HOOK_INTERVAL)
-	local ok, res = xpcall(fn, debug.traceback)
+	local ok, res = xpcall(main, debug.traceback)
 	if old_hook then
 		debug.sethook(old_hook, old_mask, old_count)
 	else
@@ -501,7 +514,7 @@ local function clean_error(err)
 	local lines = tostring(err):split("\n")
 	local kept = {lines[1]}
 	for i = 2, #lines do
-		if lines[i]:find("build_script:", 1, true) then
+		if lines[i]:find("build_script:", 1, true) or lines[i]:find("^%s*skill [%w_%-]+:") then
 			kept[#kept + 1] = lines[i]:trim()
 		end
 	end
@@ -530,7 +543,8 @@ llm.register_tool("build_script", {
 		.. "Variables: origin (world position), player (player position "
 		.. "relative to origin). Standard: math, string, table, pairs, ipairs, tostring, tonumber, type, error. "
 		.. "Later calls overwrite earlier ones at the same position. Nothing is built if the script fails; "
-		.. "the whole build is one undo step. Unknown node names raise an error.",
+		.. "the whole build is one undo step. Unknown node names raise an error. Loaded skills can add more "
+		.. "functions (listed in the skill).",
 	parameters = {
 		type = "object",
 		properties = {
@@ -539,7 +553,7 @@ llm.register_tool("build_script", {
 		},
 		required = {"code"},
 	},
-	func = function(playername, args)
+	func = function(playername, args, tctx)
 		local code = args.code
 		if type(code) ~= "string" or code:trim() == "" then
 			util.fail("'code' must be a non-empty string")
@@ -564,9 +578,19 @@ llm.register_tool("build_script", {
 			output = {}, outlen = 0,
 			safe_string = make_safe_string(),
 		}
-		setfenv(fn, make_env(ctx))
+		local env = make_env(ctx)
+		setfenv(fn, env)
 
-		local ok, ret = run_sandboxed(fn, ctx)
+		-- helper functions of the skills loaded in this chat, compiled per run (setfenv changes the function)
+		local pre = {}
+		for _, sk in ipairs(llm.skill_scripts and llm.skill_scripts(playername, tctx and tctx.session) or {}) do
+			local p, perr = loadstring(sk.script, "=skill " .. sk.name)
+			if not p then util.fail("helpers of skill '%s' do not compile: %s", sk.name, perr) end
+			setfenv(p, env)
+			pre[#pre + 1] = p
+		end
+
+		local ok, ret = run_sandboxed(fn, ctx, pre)
 
 		local result = {}
 		if #ctx.output > 0 then

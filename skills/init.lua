@@ -25,7 +25,32 @@ end
 --   keywords = {"house", "cottage"},                 -- optional, for hint/auto selection (or comma separated)
 --   requires = {"stairs"},                           -- optional, mods that must be installed
 --   privs = {server = true},                         -- optional, privs the player needs
+--   script = "function helper(...) ... end",         -- optional Lua run in build_script (same sandbox) before
+--                                                    -- the model's code while the skill is loaded; the "--"
+--                                                    -- comment lines above each global function are listed
+--                                                    -- with the skill text
 -- }
+-- global functions of a helper script with the comment lines directly above them
+local function parse_helpers(script)
+	local helpers, comment = {}, {}
+	for line in (script .. "\n"):gmatch("(.-)\n") do
+		local c = line:match("^%-%-%s?(.*)$")
+		if c and not line:find("^%-%-%[") then
+			comment[#comment + 1] = c:trim()
+		else
+			local fname, params = line:match("^function%s+([%w_]+)%s*%(([^)]*)%)")
+			if fname then
+				helpers[#helpers + 1] = {
+					sig = fname .. "(" .. params:gsub("%s+", "") .. ")",
+					doc = table.concat(comment, " "):trim(),
+				}
+			end
+			comment = {}
+		end
+	end
+	return helpers
+end
+
 function llm.register_skill(name, def)
 	assert(type(name) == "string" and name:match("^[%w_%-]+$"), "invalid skill name '" .. tostring(name) .. "'")
 	assert(type(def.description) == "string" and def.description ~= "", "skill " .. name .. " needs a description")
@@ -38,6 +63,13 @@ function llm.register_skill(name, def)
 		requires = list_field(def.requires),
 		privs = type(def.privs) == "string" and core.string_to_privs(def.privs) or def.privs,
 	}
+	if def.script ~= nil and tostring(def.script):trim() ~= "" then
+		assert(type(def.script) == "string", "skill " .. name .. ": script must be a string")
+		local fn, err = loadstring(def.script, "=skill " .. name)
+		assert(fn, "skill " .. name .. ": " .. tostring(err))
+		skill.script = def.script
+		skill.helpers = parse_helpers(def.script)
+	end
 	-- keyword patterns: whole words, case-insensitive, optional plural ending, spaces match any whitespace
 	skill.patterns = {}
 	for _, kw in ipairs(skill.keywords) do
@@ -89,7 +121,30 @@ end
 -- the text the model gets for a skill
 function llm.skill_text(name)
 	local skill = llm.skills[name]
-	return skill and ("# Skill: " .. name .. "\n" .. skill.body)
+	if not skill then return nil end
+	local text = "# Skill: " .. name .. "\n" .. skill.body
+	if skill.helpers and #skill.helpers > 0 then
+		local L = {"", "## build_script functions (available in every build_script while this skill is loaded; "
+			.. "relative coordinates, like set/fill)"}
+		for _, h in ipairs(skill.helpers) do
+			L[#L + 1] = "- " .. h.sig .. (h.doc ~= "" and (": " .. h.doc) or "")
+		end
+		text = text .. "\n" .. table.concat(L, "\n")
+	end
+	return text
+end
+
+-- helper scripts of the skills loaded in a chat session: list of {name =, script =}, sorted by name
+function llm.skill_scripts(playername, s)
+	local res = {}
+	for name in pairs(s and s.skills or {}) do
+		local skill = llm.skills[name]
+		if skill and skill.script and llm.skill_available(playername, name) then
+			res[#res + 1] = {name = name, script = skill.script}
+		end
+	end
+	table.sort(res, function(a, b) return a.name < b.name end)
+	return res
 end
 
 -- Markdown skill files:
@@ -101,6 +156,9 @@ end
 -- privs: server
 -- ---
 -- body
+-- ```lua helpers
+-- (optional helper script, see register_skill; removed from the body)
+-- ```
 local function load_file(path, filename)
 	local f = io.open(path, "r")
 	if not f then return end
@@ -117,6 +175,11 @@ local function load_file(path, filename)
 	else
 		body = text
 	end
+	local script
+	body = body:gsub("\n?```lua helpers\n(.-)\n```[ \t]*", function(code)
+		script = (script and (script .. "\n") or "") .. code
+		return ""
+	end)
 
 	local name = fields.name or filename:gsub("%.md$", "")
 	local ok, err = pcall(llm.register_skill, name, {
@@ -125,6 +188,7 @@ local function load_file(path, filename)
 		keywords = fields.keywords,
 		requires = fields.requires,
 		privs = fields.privs,
+		script = script,
 	})
 	if not ok then
 		core.log("warning", "[llm] skipping skill file " .. path .. ": " .. tostring(err))
