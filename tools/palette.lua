@@ -1,5 +1,5 @@
 -- suggest_palette: building materials of the current game, grouped by family, with matching stairs,
--- slabs, glass, lights and fences, plus a few ready-made role -> node combinations.
+-- slabs, glass, lights and fences, doors, beds and furniture, plus a few ready-made role -> node combinations.
 local palette = {}
 llm.palette = palette
 
@@ -240,7 +240,105 @@ local function collect_doors(filter)
 	return firsts
 end
 
-local function collect(filter)
+-- furniture: nodes that are no building material, sorted into categories by words of their name or
+-- description (the first matching category wins: a table lamp is a lamp, a kitchen chair a seat)
+local FURNITURE_ORDER = {"seat", "table", "storage", "kitchen", "bathroom", "lamp", "decor"}
+local FURNITURE_WORDS = {
+	{"lamp", {"lamp", "lantern", "chandelier", "candle", "candles", "sconce"}},
+	{"seat", {"chair", "armchair", "deckchair", "stool", "bench", "sofa", "couch", "loveseat", "seat", "throne"}},
+	{"kitchen", {"furnace", "oven", "stove", "cooker", "fridge", "refrigerator", "freezer", "microwave", "sink"}},
+	{"bathroom", {"toilet", "bathtub", "shower", "basin", "towel"}},
+	{"table", {"table", "desk", "counter", "nightstand", "workbench"}},
+	{"storage", {"chest", "cabinet", "wardrobe", "drawer", "drawers", "dresser", "cupboard", "shelf", "shelves",
+		"bookshelf", "bookcase", "locker", "crate", "barrel"}},
+	{"decor", {"rug", "carpet", "curtain", "curtains", "painting", "picture", "clock", "vase", "flowerpot",
+		"mirror"}},
+}
+
+local function furniture_category(name, description)
+	local words = {}
+	for w in ((name:match(":(.+)$") or name) .. " " .. description):lower():gmatch("%a+") do
+		words[w] = true
+	end
+	for _, c in ipairs(FURNITURE_WORDS) do
+		for _, w in ipairs(c[2]) do
+			if words[w] then return c[1] end
+		end
+	end
+end
+
+-- nodes of the base game first, then wooden ones, shorter and alphabetical names
+local function base_game(name)
+	return name:find("^default:") or name:find("^mcl_") or name:find("^vessels:") or false
+end
+local function furniture_rank(a, b)
+	local ba, bb = base_game(a.node) and 1 or 0, base_game(b.node) and 1 or 0
+	if ba ~= bb then return ba > bb end
+	local wa, wb = a.node:find("wood") and 1 or 0, b.node:find("wood") and 1 or 0
+	if wa ~= wb then return wa > wb end
+	if #a.node ~= #b.node then return #a.node < #b.node end
+	return a.node < b.node
+end
+
+local function collect_furniture(filter)
+	local cats = {}
+	for name, def in pairs(core.registered_nodes) do
+		local g = def.groups or {}
+		if (g.not_in_creative_inventory or 0) == 0 and not classify(name, def) and not is_variant(def, name)
+			and (def.liquidtype or "none") == "none" and (g.door or 0) == 0 and (g.trapdoor or 0) == 0
+			and (g.fence or 0) == 0 and not llm.place.routed(name) and not llm.place.refusal(name) then
+			local description = first_line(def.description)
+			local cat = furniture_category(name, description)
+			if cat and (not filter or name:lower():find(filter, 1, true)
+					or description:lower():find(filter, 1, true)) then
+				cats[cat] = cats[cat] or {}
+				table.insert(cats[cat], {node = name, description = description, category = cat})
+			end
+		end
+	end
+	for _, list in pairs(cats) do table.sort(list, furniture_rank) end
+	return cats
+end
+
+-- short orientation and size of a furniture node (only computed for listed entries)
+local function furniture_details(e)
+	if e.details_done then return end
+	e.details_done = true
+	local hint = llm.rotation.hint(e.node) or ""
+	e.orient = hint:match("^use (%a+)")
+	if e.orient ~= "facing" and e.orient ~= "attach" and e.orient ~= "axis" then e.orient = nil end
+	local fp = llm.footprint.describe(e.node)
+	if type(fp) == "string" then
+		e.size = fp:match("^(%d+ nodes)") .. ": reaches " .. (fp:match("its position and (.+)$") or "")
+	elseif type(fp) == "table" then
+		-- "2 nodes: reaches facing south 1 east; north 1 west; ..."
+		local labels = {}
+		for _, d in ipairs({"south", "north", "east", "west"}) do
+			if fp["facing=" .. d] then labels[#labels + 1] = "facing=" .. d end
+		end
+		local others = {}
+		for label in pairs(fp) do
+			if not label:find("^facing=") then others[#others + 1] = label end
+		end
+		table.sort(others)
+		for _, label in ipairs(others) do labels[#labels + 1] = label end
+
+		local count, parts = nil, {}
+		for _, label in ipairs(labels) do
+			local text = fp[label]
+			count = count or text:match("^(%d+ nodes)")
+			local reach = text:match("its position and (.+)$")
+			if reach then
+				local facing = label:match("^facing=(.+)$")
+				parts[#parts + 1] = (facing and (#parts == 0 and "facing " .. facing or facing) or label)
+					.. " " .. reach
+			end
+		end
+		e.size = (count or "more than 1 node") .. ": reaches " .. table.concat(parts, "; ")
+	end
+end
+
+local function collect(filter, only)
 	local families = {}
 	for name, def in pairs(core.registered_nodes) do
 		local fam = classify(name, def)
@@ -262,6 +360,10 @@ local function collect(filter)
 	for _, list in pairs(families) do table.sort(list, rank) end
 	local doors = collect_doors(filter)
 	if #doors > 0 then families.doors = doors end
+	if not only or only == "furniture" then
+		local furniture = collect_furniture(filter)
+		if next(furniture) then families.furniture = furniture end
+	end
 	return families
 end
 
@@ -321,7 +423,8 @@ end
 llm.register_tool("suggest_palette", {
 	description = "Building materials of the current game: full blocks grouped by family (wood, log, stone, brick, "
 		.. "plaster, metal, wool, other) with their matching stair/slab nodes and map color, plus glass, lights "
-		.. "and fences, doors, trapdoors and beds, and a few ready-made style suggestions (wall, frame, floor, roof "
+		.. "and fences, doors, trapdoors and beds, furniture (seats, tables, storage, kitchen, bathroom, lamps, "
+		.. "decor) with orientation and size, and a few ready-made style suggestions (wall, frame, floor, roof "
 		.. "stairs, window, light, door). "
 		.. "Call it before choosing materials; use 'filter' (e.g. 'sandstone', 'pine') to narrow the list.",
 	parameters = {
@@ -329,14 +432,14 @@ llm.register_tool("suggest_palette", {
 		properties = {
 			filter = {type = "string", description = "only materials whose name or description contains this"},
 			family = {type = "string", enum = {"wood", "log", "stone", "brick", "plaster", "metal", "wool", "other",
-				"glass", "light", "fence", "doors"}, description = "only this family"},
+				"glass", "light", "fence", "doors", "furniture"}, description = "only this family"},
 		},
 	},
 	func = function(_, args)
 		local filter = type(args.filter) == "string" and args.filter:trim():lower() or nil
 		if filter == "" then filter = nil end
 		local only = args.family
-		local families = collect(filter)
+		local families = collect(filter, only)
 
 		-- torches are wallmounted; a separate *_wall variant hangs on walls in some games
 		for _, e in ipairs(families.light or {}) do
@@ -358,6 +461,11 @@ llm.register_tool("suggest_palette", {
 				if e.slab then parts[#parts + 1] = "slab " .. e.slab end
 				if e.torch then parts[#parts + 1] = "torch" end
 				if e.wall_variant then parts[#parts + 1] = "wall variant " .. e.wall_variant end
+				if e.category then
+					furniture_details(e)
+					if e.orient then parts[#parts + 1] = e.orient end
+					if e.size then parts[#parts + 1] = e.size end
+				end
 				if e.kind then
 					parts[#parts + 1] = e.kind .. (e.material and (", " .. e.material) or "")
 						.. (e.place_item and ", place_item" or "")
@@ -389,6 +497,23 @@ llm.register_tool("suggest_palette", {
 					total = total + #families[fam]
 				end
 			end
+			-- furniture: without filter or family only the best piece of each category, to leave room
+			-- for the materials
+			if families.furniture then
+				local furn = {}
+				for _, cat in ipairs(FURNITURE_ORDER) do
+					local all = families.furniture[cat]
+					if all then
+						total = total + #all
+						if filter or only then
+							furn[cat] = list_of(all)
+						else
+							furn[cat] = line(all[1]) .. (#all > 1 and (" (+" .. (#all - 1) .. " more)") or "")
+						end
+					end
+				end
+				res.furniture = furn
+			end
 			if total == 0 then
 				return "no matching building materials" .. (filter and (" for '" .. filter .. "'") or "")
 			end
@@ -400,7 +525,12 @@ llm.register_tool("suggest_palette", {
 				.. "stair_inner at hip corners. Mix 2-3 contrasting materials: frame/trim around walls, a different "
 				.. "floor and roof. Torches: use attach (and wall_variant on walls, if listed). Doors and beds "
 				.. "marked place_item: place them with place_item (facing = the side you walk in from / the foot end) "
-				.. "into a free space (doors 2 high)."
+				.. "into a free space (doors 2 high). Furniture: set_node (or build_script) with the listed "
+				.. "orientation (facing = the side its front faces, where you sit or stand); 'reaches' means it also "
+				.. "takes those neighbouring nodes, keep them free."
+			if res.furniture and not filter and not only then
+				res.notes = res.notes .. " More furniture: family='furniture' or a filter such as 'chair'."
+			end
 
 			return res
 		end

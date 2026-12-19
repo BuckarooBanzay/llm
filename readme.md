@@ -75,7 +75,10 @@ after the tool results, only the most recent `llm.max_images` are sent, and they
 
 Materials: `suggest_palette` lists the game's building blocks by family (wood, log, stone, brick, plaster, metal, wool,
 other) with their stairs and slabs (found by craft recipe or name), glass, lights and fences, doors, trapdoors and
-beds (with a rough material and whether they go through `place_item`), plus a few ready-made style combinations
+beds (with a rough material and whether they go through `place_item`), furniture by category (seat, table, storage,
+kitchen, bathroom, lamp, decor; found by words in the node name or description, with how to orient it and the
+neighbouring nodes it takes; only the best piece of each category unless `family = "furniture"` or a filter is
+given), plus a few ready-made style combinations
 that include a door. Map colors are included when `isogen` is installed. The `roof` tool uses the same lookup to find
 stairs for materials outside the `stairs:` naming scheme.
 

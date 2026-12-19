@@ -25,7 +25,7 @@ keywords: house, home, cottage, cabin, hut, shack, villa, bungalow, dwelling, fa
    from). If the floor is above the ground, add a step or stair in front of it.
 7. Lights: on the inside walls about every 6 nodes (attach = the wall), one outside next to the door.
 8. Interior (when asked, or the inside is at least 7x7): bed with place_item, chest, furnace, table and chairs
-   along the walls, never in front of the door or windows.
+   (furniture from suggest_palette, family 'furniture' for more) along the walls, never in front of the door or windows.
 
 ## Check
 - Read 'oriented' and the warnings: roof stairs climb towards the ridge, the door is not backwards.

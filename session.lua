@@ -113,7 +113,7 @@ local function system_prompt(playername, reloaded)
 	add_line("1. Look first: get_surface_height/get_heightmap for the terrain, get_area/find_nodes for what is "
 		.. "already there.")
 	add_line("2. Materials: node names differ between games, never guess them. Use suggest_palette (materials with "
-		.. "matching stairs, slabs, glass, lights and doors) or search_items/list_nodes.")
+		.. "matching stairs, slabs, glass, lights, doors and furniture) or search_items/list_nodes.")
 	add_line("3. Build bottom-up: foundation on the real terrain (fill gaps below, clear plants and trees in the "
 		.. "footprint), then walls, floors, roof, then doors, windows, lights and interior.")
 	add_line("4. Tools: prefer the bulk tools (fill_area, walls, roof, build_layers, shapes) over many single "
