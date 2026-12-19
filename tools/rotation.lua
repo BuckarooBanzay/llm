@@ -6,6 +6,8 @@
 --   stairs: the low, open side (a stair facing south climbs toward north)
 --   chests, furnaces: the side with the opening/front texture
 --   wallmounted (torches, signs, ladders): away from the surface it is attached to
+--   wallmounted furniture (homedecor sofas, chairs, beds) that its mod turns horizontally: the front,
+--   like facedir furniture (see yaw_offset)
 -- climbs: stairs only, the direction you walk when going up (the opposite of facing)
 -- along: fence gates and flat panes, the horizontal axis the thin node runs along
 -- attach: wallmounted nodes, the direction of the surface they hang on. Torch-like nodes with separate
@@ -122,9 +124,91 @@ local function is_thin(name, def)
 	return c
 end
 
+-- Wallmounted furniture that its mod turns like a facedir node after placing it (homedecor sofas, chairs,
+-- armchairs, beds: unifieddyes.fix_rotation_nsew, lrfurn.fix_sofa_rotation_nsew). For these param2 2..5 is
+-- a horizontal turn, not the surface they hang on. The fixers set
+-- param2 = dir_to_wallmounted(yaw_to_dir(look yaw + offset)); offset per fixer:
+local YAW_FIXERS = {
+	{pattern = "fix_sofa_rotation_nsew", offset = 0},
+	{pattern = "fix_rotation_nsew", offset = 1.5},
+}
+
+-- source text of a Lua function (most fixers are called from a wrapper closure), nil if unavailable
+local function source_text(fn)
+	if type(fn) ~= "function" or type(debug) ~= "table" or not debug.getinfo then return nil end
+	local ok, info = pcall(debug.getinfo, fn, "S")
+	if not ok or type(info) ~= "table" or type(info.source) ~= "string" or info.source:sub(1, 1) ~= "@" then
+		return nil
+	end
+	local first, last = info.linedefined or 0, info.lastlinedefined or 0
+	if first <= 0 or last < first or last - first > 200 then return nil end
+	local opened, f = pcall(io.open, info.source:sub(2), "r")
+	if not opened or not f then return nil end
+	local lines, n = {}, 0
+	for line in f:lines() do
+		n = n + 1
+		if n > last then break end
+		if n >= first then lines[#lines + 1] = line end
+	end
+	f:close()
+	return table.concat(lines, "\n")
+end
+
+-- yaw offset of a wallmounted node turned like furniture, nil for real wallmounted nodes
+local yaw_cache = {}
+local function yaw_offset(name)
+	local c = yaw_cache[name]
+	if c ~= nil then return c or nil end
+	c = false
+	local def = core.registered_nodes[name]
+	if def and KIND[def.paramtype2] == "wallmounted" and def.after_place_node then
+		local fn = def.after_place_node
+		local ud, lr = rawget(_G, "unifieddyes"), rawget(_G, "lrfurn")
+		if type(lr) == "table" and fn == lr.fix_sofa_rotation_nsew then
+			c = 0
+		elseif type(ud) == "table" and fn == ud.fix_rotation_nsew then
+			c = 1.5
+		else
+			local src = source_text(fn)
+			if src then
+				for _, fixer in ipairs(YAW_FIXERS) do
+					if src:find(fixer.pattern, 1, true) then
+						c = fixer.offset
+						break
+					end
+				end
+			end
+		end
+	end
+	yaw_cache[name] = c
+	return c or nil
+end
+
+-- facing (side the front faces) <-> wallmounted value for an offset: placed by hand, the front faces the
+-- player, who looks the opposite way
+local YAW_DIRS = {"north", "south", "east", "west"}
+local yaw_maps = {}
+local function yaw_map(offset)
+	local m = yaw_maps[offset]
+	if m then return m end
+	m = {to_wm = {}, to_front = {}}
+	for _, f in ipairs(YAW_DIRS) do
+		local look = vector.multiply(DIRS[f], -1)
+		local wm = core.dir_to_wallmounted(core.yaw_to_dir(core.dir_to_yaw(look) + offset))
+		m.to_wm[f] = wm
+		m.to_front[wm] = f
+	end
+	yaw_maps[offset] = m
+	return m
+end
+
+rotation.yaw_offset = yaw_offset
+
+-- wallmounted in the sense of hanging on a surface (torches, signs, ladders); not furniture that only
+-- uses the wallmounted values as a horizontal turn
 local function is_wallmounted(name)
 	local def = core.registered_nodes[name]
-	return def ~= nil and KIND[def.paramtype2] == "wallmounted"
+	return def ~= nil and KIND[def.paramtype2] == "wallmounted" and not yaw_offset(name)
 end
 
 rotation.is_wallmounted = is_wallmounted
@@ -255,6 +339,29 @@ function rotation.resolve(name, spec, notes)
 	local def = core.registered_nodes[name]
 	local ptype = def and def.paramtype2 or "none"
 	local kind = KIND[ptype]
+
+	local yaw = kind == "wallmounted" and yaw_offset(name)
+	if yaw then
+		local f
+		if rotation.requested(spec) then
+			if spec.attach ~= nil or spec.axis ~= nil or spec.upside_down == true or spec.climbs ~= nil
+					or spec.along ~= nil then
+				util.fail("'%s' is furniture its mod turns horizontally: use facing (north/south/east/west, the "
+					.. "side its front faces), not attach/axis/upside_down/climbs/along", name)
+			end
+			f = parse_dir_name(spec.facing, "facing")
+			if f == "up" or f == "down" then
+				util.fail("'%s' can only face north, south, east or west", name)
+			end
+		elseif spec.param2 ~= nil then
+			local l = rotation.label(name, base)
+			if l then note(notes, ("param2=%d on '%s' = %s"):format(base, name, l)) end
+			return name, base
+		else
+			f = "south" -- like facedir nodes without an orientation
+		end
+		return name, base - base % 8 + yaw_map(yaw).to_wm[f]
+	end
 
 	if kind == "wallmounted" and spec.param2 == nil and not rotation.requested(spec) then
 		local v = wm_variant(name, 1)
@@ -411,6 +518,11 @@ function rotation.describe(name, param2)
 	end
 	local rot = param2 % SIZE[kind]
 	if kind == "wallmounted" then
+		local yaw = yaw_offset(name)
+		if yaw then
+			local f = yaw_map(yaw).to_front[rot]
+			return f and {facing = f} or {rotation = rot}
+		end
 		local surface = WM_DIR[rot]
 		return surface and {attach = surface} or nil
 	end
@@ -516,6 +628,8 @@ local function check_kind(name)
 		elseif def.drawtype == "nodebox" or def.drawtype == "mesh" or def.on_construct then
 			c = "furniture"
 		end
+	elseif kind == "wallmounted" and yaw_offset(name) then
+		c = "furniture"
 	end
 	check_cache[name] = c
 	return c
@@ -525,6 +639,11 @@ end
 local function back_dir(name, param2)
 	local def = core.registered_nodes[name]
 	local kind = def and KIND[def.paramtype2]
+	if kind == "wallmounted" then
+		local yaw = yaw_offset(name)
+		local f = yaw and yaw_map(yaw).to_front[param2 % 8]
+		return f and DIRS[opposite(f)] or nil
+	end
 	if kind ~= "facedir" and kind ~= "4dir" then return nil end
 	local rot = param2 % SIZE[kind]
 	if kind == "facedir" and rot >= 4 then return nil end
@@ -610,7 +729,7 @@ local Tracker = {}
 Tracker.__index = Tracker
 
 function rotation.tracker()
-	return setmetatable({counts = {}, entries = {}}, Tracker)
+	return setmetatable({counts = {}, entries = {}, multi = {}}, Tracker)
 end
 
 local oriented_cache = {}
@@ -625,6 +744,10 @@ local function orientable(name)
 end
 
 function Tracker:add(name, param2, x, y, z)
+	-- nodes reaching beyond their position (sofas, beds), checked for room after the build
+	if llm.footprint.is_multi(name) and #self.multi < MAX_CHECK then
+		self.multi[#self.multi + 1] = {pos = vector.new(x, y, z), name = name, param2 = param2}
+	end
 	if not orientable(name) then return end
 	local l = rotation.label(name, param2)
 	if not l then return end
@@ -650,7 +773,8 @@ function Tracker:add_cid(cid, param2, x, y, z)
 end
 
 -- After the build is written: res.oriented = {node = {orientation = count}}, warnings for implausible
--- stairs and furniture (checked against the world, or get(pos) -> name, param2)
+-- stairs and furniture and for nodes whose shape reaches into a taken position (checked against the world,
+-- or get(pos) -> name, param2)
 function Tracker:finish(res, get)
 	local names = {}
 	for name in pairs(self.counts) do names[#names + 1] = name end
@@ -666,7 +790,8 @@ function Tracker:finish(res, get)
 		end
 		res.oriented = out
 	end
-	return rotation.add_warnings(res, rotation.check_orientation(self.entries, get))
+	rotation.add_warnings(res, rotation.check_orientation(self.entries, get))
+	return rotation.add_warnings(res, llm.footprint.check(self.multi, get))
 end
 
 -- how to orient node 'name', for get_node_def
@@ -679,6 +804,11 @@ function rotation.hint(name)
 	end
 	local kind = KIND[def.paramtype2]
 	if not kind then return nil end
+	if kind == "wallmounted" and yaw_offset(name) then
+		return "use facing (north/south/east/west: the side its front faces, where you sit or stand to use "
+			.. "it). It stands on the floor: its mod only uses the wallmounted param2 as a horizontal turn, "
+			.. "attach does not apply"
+	end
 	if kind == "wallmounted" then
 		local base, wall, ceiling = wm_family(name)
 		local h = "use attach = direction of the surface it hangs on (down = floor, north = wall north of it); "
@@ -713,7 +843,8 @@ function rotation.schema_props(props)
 	props = props or {}
 	props.facing = {
 		type = "string", enum = {"north", "south", "east", "west", "up", "down"},
-		description = "direction the node's front faces (chests, furnaces). "
+		description = "direction the node's front faces (chests, furnaces, furniture such as sofas, chairs "
+			.. "and beds). "
 			.. "For stairs prefer climbs, for torches/signs/ladders attach, for gates/panes along.",
 	}
 	props.climbs = {

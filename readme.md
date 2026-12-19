@@ -101,7 +101,19 @@ the neighbouring steps of its flight rise in another direction, or (without a fl
 block while its high side is open; chests, furnaces and other facedir nodeboxes/meshes warn when their front faces a
 solid block while their back is open. A raw `param2` on an orientable node gets a note with its meaning
 (`param2=1 on 'stairs:stair_wood' = climbs=east`). `get_area` and the text views of `render_view` give each
-orientation of a node its own palette entry or legend character.
+orientation of a node its own palette entry or legend character; `get_area` labels each row with its z.
+
+Wallmounted furniture: homedecor sofas, armchairs, chairs and beds use a `(color)wallmounted` param2 that their mod
+only turns horizontally after placing them (`unifieddyes.fix_rotation_nsew`, `lrfurn.fix_sofa_rotation_nsew`,
+detected also inside wrapper functions). They take `facing` (the side their front faces, as when a player places
+them) instead of `attach`, report `facing`, are not given a support, and get the same front/back check as facedir
+furniture.
+
+Footprint: `get_node_def` lists the nodes a node's shape reaches into besides its own position, per orientation
+(`"facing=north": "3 nodes: its position and 2 west"`). It comes from the selection, collision and node boxes rotated
+by param2 the way the engine does, or the bounds of the `.obj` mesh when there are no boxes. `set_node` and
+`place_item` report the area a placed node `occupies`, and every build tool warns when a shape reaches into a
+taken position or into the shape of another node it placed.
 
 Script: `build_script` runs model-written Lua in a sandbox that can only plan nodes (`set`, `fill`, `box`, `walls`,
 `clear`, `line`, `sphere`, `cylinder`) and read the world (`get`, `ground`, `exists`), in coordinates relative to an

@@ -199,6 +199,7 @@ local function place_one(playername, player, entry, pos, name, def, facing)
 					local part = {pos = util.pos_table(p), name = new.name}
 					if vector.equals(p, pos) then
 						part.orientation = rotation.describe(new.name, new.param2)
+						part.occupies = llm.footprint.area(new.name, new.param2, p)
 					end
 					placed[#placed + 1] = part
 				end

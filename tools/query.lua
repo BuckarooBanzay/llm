@@ -128,8 +128,8 @@ llm.register_tool("get_node", {
 llm.register_tool("get_area", {
 	description = "Read all nodes in a box (max " .. MAX_AREA .. " nodes). Returns a palette (oriented nodes get one "
 		.. "entry per orientation, e.g. 'stairs:stair_wood climbs=north') and, per y layer, "
-		.. "one row per z (from minp.z to maxp.z); each row lists x from minp.x to maxp.x as run-length "
-		.. "'paletteIndex*count' entries separated by spaces.",
+		.. "one row per z from minp.z to maxp.z, labelled 'z=<value>:'; each row lists x from minp.x to maxp.x "
+		.. "as run-length 'paletteIndex*count' entries separated by spaces.",
 	parameters = {
 		type = "object",
 		properties = {pos1 = S.pos("corner 1"), pos2 = S.pos("corner 2")},
@@ -188,7 +188,7 @@ llm.register_tool("get_area", {
 					end
 				end
 				runs[#runs + 1] = last .. "*" .. count
-				rows[#rows + 1] = table.concat(runs, " ")
+				rows[#rows + 1] = "z=" .. z .. ": " .. table.concat(runs, " ")
 			end
 			layers[#layers + 1] = {y = y, rows = rows}
 		end
@@ -400,7 +400,9 @@ llm.register_tool("list_mods", {
 })
 
 llm.register_tool("get_node_def", {
-	description = "Get the definition of a node: description, drawtype, walkable, groups, light, paramtype2 etc.",
+	description = "Get the definition of a node: description, drawtype, walkable, groups, light, paramtype2, "
+		.. "how to orient it, and its footprint: the nodes its shape reaches into besides its own position "
+		.. "(sofas, beds, tall lamps; per orientation), which must stay free.",
 	parameters = {
 		type = "object",
 		properties = {name = S.node()},
@@ -421,6 +423,7 @@ llm.register_tool("get_node_def", {
 			sunlight_propagates = def.sunlight_propagates or nil,
 			paramtype2 = def.paramtype2,
 			orientation = llm.rotation.hint(name),
+			footprint = llm.footprint.describe(name),
 			groups = def.groups,
 			has_on_construct = def.on_construct and true or nil,
 		}

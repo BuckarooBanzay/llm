@@ -25,6 +25,7 @@ local function set_list_attached(playername, list, notes, label)
 	if #list == 1 and list[1].name then
 		res.placed = list[1].name
 		res.orientation = rotation.describe(list[1].name, list[1].param2)
+		res.occupies = llm.footprint.area(list[1].name, list[1].param2, list[1].pos)
 		res.oriented = nil
 	end
 	return res
