@@ -369,9 +369,19 @@ end
 function rotation.resolve(name, spec, notes)
 	spec = type(spec) == "table" and spec or {}
 	local base = util.int(spec.param2, "param2", 0, 0, 255)
+	-- color (unifieddyes palettes): the color bits of param2, for split palettes also another node
+	local color_bits
+	if spec.color ~= nil then
+		name, color_bits = llm.color.resolve(name, spec.color, notes)
+	end
 	local def = core.registered_nodes[name]
 	local ptype = def and def.paramtype2 or "none"
 	local kind = KIND[ptype]
+	if color_bits then
+		-- a raw param2 next to color only gives the rotation
+		local size = SIZE[kind]
+		base = color_bits + (size and base % size or 0)
+	end
 
 	local yaw = kind == "wallmounted" and yaw_offset(name)
 	if yaw then
@@ -398,7 +408,7 @@ function rotation.resolve(name, spec, notes)
 
 	if kind == "wallmounted" and spec.param2 == nil and not rotation.requested(spec) then
 		local v = wm_variant(name, 1)
-		return v or name, 1, true
+		return v or name, base - base % 8 + 1, true
 	end
 	if not rotation.requested(spec) then
 		if kind == "wallmounted" then
@@ -897,5 +907,12 @@ function rotation.schema_props(props)
 		description = "torches/signs/ladders: direction of the solid surface they hang on (down = floor). "
 			.. "Wall/ceiling torch variants are picked for you; omit to pick a support automatically",
 	}
+	if llm.color and llm.color.available then
+		props.color = {
+			type = "string",
+			description = "dye color for nodes with a unifieddyes palette (sofas, armchairs, curtains, lamps; "
+				.. "get_node_def tells which), e.g. red, dark_blue, light_grey, pink, brown",
+		}
+	end
 	return props
 end

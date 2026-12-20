@@ -8,7 +8,8 @@ Furniture comes from mods and differs between servers: list_mods, then search_it
 "table", "chair", "sofa", "bed", "shelf", "bookshelf", "kitchen", "sink", "toilet", "lamp", "carpet",
 "curtain", "painting", "plant", "barrel". homedecor, cottages and moreblocks have most of it; without them use
 default blocks (bookshelves, chests, slabs as tables, stairs as chairs, wool as carpet). get_node_def tells
-which orientation an item takes and whether it is several nodes (then place_item).
+which orientation an item takes and whether it is several nodes (then place_item). If the unifieddyes skill
+is listed, load it for colored sofas, curtains, beds and lamps.
 
 ## Layout
 - Read the room with get_area (floor level, walls, door, windows) before placing anything.

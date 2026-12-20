@@ -155,7 +155,7 @@ local function make_env(ctx)
 
 	-- doors, beds and other multi-node items: placed through place_item after all nodes are written; the
 	-- position is planned as air so the item has room
-	function env.place(x, y, z, item, facing)
+	function env.place(x, y, z, item, facing, color)
 		x, y, z = coord(x, y, z)
 		local ok, name = pcall(llm.place.item_name, item, "item")
 		if not ok then
@@ -169,8 +169,12 @@ local function make_env(ctx)
 		if #ctx.items >= llm.place.MAX_ITEMS then
 			error(("too many place() calls (max %d per script)"):format(llm.place.MAX_ITEMS), 2)
 		end
+		if color ~= nil then
+			local ok3, err = pcall(llm.color.resolve, name, color)
+			if not ok3 then error(err, 2) end
+		end
 		plot(x, y, z, "air", 0)
-		ctx.items[#ctx.items + 1] = {pos = vector.new(x, y, z), name = name, facing = facing}
+		ctx.items[#ctx.items + 1] = {pos = vector.new(x, y, z), name = name, facing = facing, color = color}
 	end
 
 	function env.fill(x1, y1, z1, x2, y2, z2, name, param2)
@@ -484,7 +488,7 @@ local function commit(playername, ctx)
 		local player = util.get_player(playername)
 		local list = {}
 		for i, it in ipairs(ctx.items) do
-			list[i] = llm.place.entry(player, it.pos, it.name, it.facing)
+			list[i] = llm.place.entry(player, it.pos, it.name, it.facing, nil, it.color)
 		end
 		local results, ok_count = llm.place.place_list(playername, list, entry)
 		local items = {placed = ok_count}
@@ -529,7 +533,7 @@ llm.register_tool("build_script", {
 		.. "box(x1,y1,z1,x2,y2,z2,node[,param2]) hollow shell; walls(x1,y1,z1,x2,y2,z2,node[,param2]) 4 sides, "
 		.. "no floor/ceiling; clear(x1,y1,z1,x2,y2,z2) set air; line(x1,y1,z1,x2,y2,z2,node[,param2]); "
 		.. "sphere(cx,cy,cz,r,node[,hollow]); cylinder(x,y,z,r,height,node[,hollow]) vertical, from y upwards; "
-		.. "place(x,y,z,item[,facing]) doors, beds and other multi-node items (e.g. doors:door_wood) with the "
+		.. "place(x,y,z,item[,facing[,color]]) doors, beds and other multi-node items (e.g. doors:door_wood) with the "
 		.. "item's own placement, after all nodes are written (keep the space they need free: doors 2 high); "
 		.. "facing = the side you walk in from (doors) or the foot end (beds); "
 		.. "get(x,y,z) -> name, param2 (planned or existing node); ground(x,z[,y_min,y_max]) -> y of the highest "
@@ -541,7 +545,8 @@ llm.register_tool("build_script", {
 		.. "stairs {climbs=\"north\"} (direction you walk going up, upside_down=true for ceiling stairs), fence gates/"
 		.. "panes {along=\"x\"} (x = east-west line, z = north-south), logs {axis=\"x\"}, torches/signs/ladders "
 		.. "{attach=\"north\"} (direction of the solid node they hang on, down = floor; leave out param2 to pick one "
-		.. "automatically; wall/ceiling torch nodes are chosen for you). Fences and walls need no param2. "
+		.. "automatically; wall/ceiling torch nodes are chosen for you). Nodes with a unifieddyes palette also take "
+		.. "color: {facing=\"north\", color=\"dark_blue\"} or {color=\"red\"}. Fences and walls need no param2. "
 		.. "Furniture whose footprint (get_node_def) covers neighbouring nodes is one node: set() it at its own "
 		.. "position and keep the footprint cells free. "
 		.. "Variables: origin (world position), player (player position "

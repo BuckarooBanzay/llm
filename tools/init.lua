@@ -174,6 +174,7 @@ llm.schema = {
 }
 
 dofile(MP .. "/rotation.lua")
+dofile(MP .. "/color.lua")
 dofile(MP .. "/footprint.lua")
 dofile(MP .. "/undo.lua")
 dofile(MP .. "/vm.lua")

@@ -60,7 +60,7 @@ llm.register_tool("set_node", {
 		local item = llm.place.routed(args.name)
 		if item then
 			local results = llm.place.place_list(playername, {
-				llm.place.entry(util.get_player(playername), pos, item, args.facing),
+				llm.place.entry(util.get_player(playername), pos, item, args.facing, nil, args.color),
 			})
 			results[1].note = ROUTED_NOTE
 			return results[1]
@@ -105,7 +105,7 @@ llm.register_tool("set_nodes", {
 			local pos = util.pos(n.pos or n, argname)
 			local item = llm.place.routed(n.name)
 			if item then
-				items[#items + 1] = llm.place.entry(util.get_player(playername), pos, item, n.facing, argname)
+				items[#items + 1] = llm.place.entry(util.get_player(playername), pos, item, n.facing, argname, n.color)
 			else
 				local name, param2, auto = rotation.resolve(util.build_node(n.name, argname .. ".name"), n, notes)
 				list[#list + 1] = {pos = pos, name = name, param2 = param2, auto = auto}
@@ -189,7 +189,8 @@ llm.register_tool("build_layers", {
 	description = "Build a structure from an ASCII blueprint. 'layers' is a list of horizontal layers from bottom "
 		.. "(y = origin.y) upwards; each layer is a list of row strings, row i is z = origin.z + i - 1, "
 		.. "character j is x = origin.x + j - 1. 'palette' maps single characters to node names "
-		.. "(or an object {name, climbs, upside_down, along, facing, axis, attach, param2} for oriented nodes: "
+		.. "(or an object {name, climbs, upside_down, along, facing, axis, attach, color, param2} for oriented "
+		.. "or colored nodes: "
 		.. "stairs climbs, gates/panes along, torches attach). "
 		.. "'.' and ' ' leave the node unchanged; map a character to 'air' to clear.",
 	parameters = {
@@ -223,7 +224,7 @@ llm.register_tool("build_layers", {
 			if type(v) == "table" then
 				local name = util.build_node(v.name or v[1], "palette['" .. ch .. "']")
 				local spec = {param2 = v.param2 or v[2], facing = v.facing, climbs = v.climbs, along = v.along,
-					upside_down = v.upside_down, axis = v.axis, attach = v.attach}
+					upside_down = v.upside_down, axis = v.axis, attach = v.attach, color = v.color}
 				palette[ch] = {rotation.resolve(name, spec, notes)}
 			else
 				palette[ch] = {rotation.resolve(util.build_node(v), {}, notes)}

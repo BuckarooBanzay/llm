@@ -9,6 +9,7 @@ local function node_info(pos)
 	local node = core.get_node(pos)
 	local info = {pos = util.pos_table(pos), name = node.name, param2 = node.param2}
 	info.orientation = llm.rotation.describe(node.name, node.param2)
+	info.color = llm.color.name(node.name, node.param2)
 	if node.name ~= "ignore" then
 		info.light = core.get_node_light(pos)
 		local meta = core.get_meta(pos):to_table()
@@ -111,8 +112,8 @@ if core.get_modpath("worldedit") then
 end
 
 llm.register_tool("get_node", {
-	description = "Get the node at a position: name, param2, orientation (facing/climbs/along/axis/attach), light, "
-		.. "metadata fields and inventory.",
+	description = "Get the node at a position: name, param2, orientation (facing/climbs/along/axis/attach), color, "
+		.. "light, metadata fields and inventory.",
 	parameters = {
 		type = "object",
 		properties = {pos = S.pos()},
@@ -160,6 +161,8 @@ llm.register_tool("get_area", {
 			if key == nil then
 				local l = label(by_p2.name, param2)
 				key = l and (by_p2.name .. " " .. l) or by_p2.name
+				local c = llm.color.name(by_p2.name, param2)
+				if c then key = key .. " color=" .. c end
 				by_p2[param2] = key
 			end
 			local i = index[key]
@@ -419,7 +422,7 @@ llm.register_tool("list_mods", {
 
 llm.register_tool("get_node_def", {
 	description = "Get the definition of a node: description, drawtype, walkable, groups, light, paramtype2, "
-		.. "how to orient it, and its footprint: the nodes its shape reaches into besides its own position "
+		.. "how to orient it, whether it can be colored (color), and its footprint: the nodes its shape reaches into besides its own position "
 		.. "(sofas, beds, tall lamps; per orientation), which must stay free.",
 	parameters = {
 		type = "object",
@@ -441,6 +444,7 @@ llm.register_tool("get_node_def", {
 			sunlight_propagates = def.sunlight_propagates or nil,
 			paramtype2 = def.paramtype2,
 			orientation = llm.rotation.hint(name),
+			color = llm.color.hint(name),
 			footprint = llm.footprint.describe(name),
 			groups = def.groups,
 			has_on_construct = def.on_construct and true or nil,

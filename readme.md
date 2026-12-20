@@ -143,6 +143,16 @@ detected also inside wrapper functions). They take `facing` (the side their fron
 them) instead of `attach`, report `facing`, are not given a support, and get the same front/back check as facedir
 furniture.
 
+Colors (with `unifieddyes`): the same tools and `place_item` take `color` (a dye name like `dark_blue`, `pink`,
+`light_grey`) for nodes with a unifieddyes palette: the 32-color `colorwallmounted` palette (sofas, armchairs, beds,
+curtains, cabinets), the 256-color `color` palette (lamps, tiles) and the split `colorfacedir` palettes, whose hue
+picks another node (`homedecor:banister_wood_horizontal_green`). Nodes with an `airbrush_replacement_node` are swapped
+for it (`scifi_nodes:white` -> `scifi_nodes:white_colored`). The index comes from `unifieddyes.getpaletteidx`, so it
+matches dyeing by hand; the rotation is kept. Everyday names (purple, navy, beige) and colors a palette lacks map to
+the closest one, with a note. In `build_script` it goes in the param2 table (`{facing = "north", color = "red"}`) or
+as the last argument of `place()`. `get_node` and `get_area` report the color of placed nodes (`color=dark_red`),
+`get_node_def` says whether a node can be colored and which names its palette has.
+
 Footprint: `get_node_def` lists the nodes a node's shape reaches into besides its own position, per orientation
 (`"facing=north": "3 nodes: its position and 2 west"`). It comes from the selection, collision and node boxes rotated
 by param2 the way the engine does, or the bounds of the `.obj` mesh when there are no boxes. `set_node` and
@@ -211,10 +221,10 @@ name is not `AGENTS.md` so that coding agents working on a game's code don't mis
 
 Skills are short guides for one kind of build. Built in: `house`, `tower`, `bridge_road` (roads, paths, bridges),
 `terrain` (levelling, ponds, hills, gardens), `interior` (furnishing rooms), `mesecons` (circuits; only with
-mesecons installed), `scifi` (sliding doors, windows and lights of scifi_nodes; only with scifi_nodes installed) and
-`factory_bridges` (steel catwalks, stairs, caged ladders and trapdoors; only with factory_bridges installed) and
-`moreblocks` (slope roofs with hips and valleys, trim; only with moreblocks installed). The system prompt lists only
-their names
+mesecons installed), `scifi` (sliding doors, windows and lights of scifi_nodes; only with scifi_nodes installed),
+`factory_bridges` (steel catwalks, stairs, caged ladders and trapdoors; only with factory_bridges installed),
+`moreblocks` (slope roofs with hips and valleys, trim; only with moreblocks installed) and `unifieddyes` (colored
+furniture and blocks; only with unifieddyes installed). The system prompt lists only their names
 and descriptions, so it stays the same and cacheable; the model reads a skill's text with the `load_skill` tool when a
 task matches. A skill stays loaded for the whole chat: when the history is trimmed (`llm.max_history`), skills loaded
 in the dropped messages are added to the system prompt instead.

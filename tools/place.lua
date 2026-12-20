@@ -182,8 +182,8 @@ local function snapshot(minp, maxp)
 end
 
 -- place one item; returns a result table for the item (with error = msg when nothing was placed)
-local function place_one(playername, player, entry, pos, name, def, facing)
-	local res = {pos = util.pos_table(pos), item = name, facing = facing}
+local function place_one(playername, player, entry, pos, name, def, facing, color)
+	local res = {pos = util.pos_table(pos), item = name, facing = facing, color = color}
 	local cur = core.get_node(pos)
 	if cur.name == "ignore" then
 		res.error = "area not loaded"
@@ -232,6 +232,15 @@ local function place_one(playername, player, entry, pos, name, def, facing)
 				local new = core.get_node(p)
 				if new.name ~= old.name or new.param2 ~= old.param2 then
 					entry:add_node_snapshot(p, old)
+					-- color the parts that have a palette (undo restores the snapshot taken above)
+					if color ~= nil and llm.color.colorable(new.name) then
+						local cok, n2, p2 = pcall(llm.color.apply, p, color)
+						if cok then
+							new = {name = n2, param2 = p2}
+						else
+							res.error = "coloring failed: " .. tostring(n2)
+						end
+					end
 					local part = {pos = util.pos_table(p), name = new.name}
 					if vector.equals(p, pos) then
 						part.orientation = rotation.describe(new.name, new.param2)
@@ -367,12 +376,16 @@ function place.fix_orphans(playername, positions, entry)
 end
 
 -- validated placement {pos, name, def, facing} (facing defaults to the player's side)
-function place.entry(player, pos, name, facing, argname)
+function place.entry(player, pos, name, facing, argname, color)
 	argname = argname or "item"
 	local def
 	name, def = placeable_name(name, argname .. ".name")
 	facing = facing and rotation.parse_dir_name(facing, argname .. ".facing") or facing_toward_player(player, pos)
-	return {pos = pos, name = name, def = def, facing = facing}
+	if color ~= nil then
+		-- fails early for unknown colors and items without a palette
+		llm.color.resolve(name, color)
+	end
+	return {pos = pos, name = name, def = def, facing = facing, color = color}
 end
 
 -- place validated entries in order, as one undo step (or into the given undo entry, which the caller
@@ -382,7 +395,7 @@ function place.place_list(playername, list, undo_entry)
 	local entry = undo_entry or llm.undo.begin(playername, "place_item")
 	local results, ok_count = {}, 0
 	for i, it in ipairs(list) do
-		results[i] = place_one(playername, player, entry, it.pos, it.name, it.def, it.facing)
+		results[i] = place_one(playername, player, entry, it.pos, it.name, it.def, it.facing, it.color)
 		if not results[i].error then ok_count = ok_count + 1 end
 	end
 	if not undo_entry then llm.undo.commit(entry) end
@@ -412,6 +425,10 @@ llm.register_tool("place_item", {
 								.. "Doors: the side you walk in from (usually the outside). Beds: the foot "
 								.. "end, the bed extends to the other side. Default: toward the player",
 						},
+						color = llm.color.available and {
+							type = "string",
+							description = "dye color for items with a unifieddyes palette, e.g. dark_blue",
+						} or nil,
 					},
 					required = {"x", "y", "z", "name"},
 				},
@@ -427,7 +444,7 @@ llm.register_tool("place_item", {
 		local list = {}
 		for i, it in ipairs(args.items) do
 			local argname = "items[" .. i .. "]"
-			list[i] = place.entry(player, util.pos(it.pos or it, argname), it.name, it.facing, argname)
+			list[i] = place.entry(player, util.pos(it.pos or it, argname), it.name, it.facing, argname, it.color)
 		end
 
 		local results, ok_count = place.place_list(playername, list)
