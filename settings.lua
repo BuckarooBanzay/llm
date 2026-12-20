@@ -37,6 +37,7 @@ function llm.config()
 		max_images = num("llm.max_images", 2),
 		script_max_nodes = num("llm.script_max_nodes", 262144),
 		hud = s:get_bool("llm.hud", true),
+		hud_waypoints = s:get_bool("llm.hud_waypoints", true),
 		notify_sound = (s:get("llm.notify_sound") or ""):trim(),
 		skill_mode = skill_mode(),
 	}

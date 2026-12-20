@@ -22,7 +22,8 @@ local LABELS = {
 	limit = "tool limit reached",
 }
 
--- playername -> {ids = {hud ids}, lines = {{text, color}}, done = {{s, text, color, expires}}}
+-- playername -> {ids = {hud ids}, lines = {{text, color}}, done = {{s, text, color, label, expires}},
+--   wps = {[session uid] = {id = hud id, pos, name, color}}}
 local players = {}
 local tick = 0
 
@@ -61,10 +62,69 @@ end
 local function get_entry(name)
 	local e = players[name]
 	if not e then
-		e = {ids = {}, lines = {}, done = {}}
+		e = {ids = {}, lines = {}, done = {}, wps = {}}
 		players[name] = e
 	end
 	return e
+end
+
+-- where a session's waypoint goes: above the area its tools changed, else where the player was
+local function waypoint_pos(s)
+	local a = s.work_area
+	if a then
+		return {
+			x = math.floor((a.minp.x + a.maxp.x) / 2 + 0.5),
+			y = a.maxp.y + 1,
+			z = math.floor((a.minp.z + a.maxp.z) / 2 + 0.5),
+		}
+	end
+	return s.anchor
+end
+
+-- brings the session waypoints of a player in line with the given list of {s, name, color}
+local function render_waypoints(player, e, wanted)
+	local keep = {}
+	for _, w in ipairs(wanted) do
+		local pos = waypoint_pos(w.s)
+		if pos and not keep[w.s.uid] then
+			keep[w.s.uid] = true
+			local wp = e.wps[w.s.uid]
+			if not wp then
+				e.wps[w.s.uid] = {
+					id = player:hud_add({
+						type = "waypoint",
+						hud_elem_type = "waypoint", -- before 5.9
+						name = w.name,
+						text = "m",
+						precision = 1,
+						number = w.color,
+						world_pos = pos,
+						z_index = 90,
+					}),
+					pos = pos, name = w.name, color = w.color,
+				}
+			else
+				if not vector.equals(wp.pos, pos) then
+					player:hud_change(wp.id, "world_pos", pos)
+					wp.pos = pos
+				end
+				if wp.name ~= w.name then
+					player:hud_change(wp.id, "name", w.name)
+					wp.name = w.name
+				end
+				if wp.color ~= w.color then
+					player:hud_change(wp.id, "number", w.color)
+					wp.color = w.color
+				end
+			end
+		end
+	end
+	for uid, wp in pairs(e.wps) do
+		if not keep[uid] then
+			player:hud_remove(wp.id)
+			e.wps[uid] = nil
+		end
+	end
 end
 
 -- brings the HUD elements of a player in line with the running and recently finished sessions
@@ -79,18 +139,32 @@ local function render(name)
 	local now = core.get_us_time()
 
 	local lines = {}
+	local wanted = {}
 	if cfg.hud then
 		for _, s in ipairs(session.get_pdata(name).sessions) do
 			if s.busy then
 				lines[#lines + 1] = {busy_line(s, cfg.max_tool_iterations), COLOR_BUSY}
+				wanted[#wanted + 1] = {
+					s = s, color = COLOR_BUSY,
+					name = ("%s · %s"):format(shorten(s.title, MAX_TITLE),
+						s.cancel and "stopping" or ("step %d"):format(s.step or 1)),
+				}
 			end
 		end
 		for _, d in ipairs(e.done) do
 			if d.expires > now then
 				lines[#lines + 1] = {d.text, d.color}
+				if not d.s.closed then
+					wanted[#wanted + 1] = {s = d.s, color = d.color,
+						name = ("%s · %s"):format(shorten(d.s.title, MAX_TITLE), d.label)}
+				end
 			end
 		end
 	end
+	if not cfg.hud_waypoints then
+		wanted = {}
+	end
+	render_waypoints(player, e, wanted)
 	for i = #e.done, 1, -1 do
 		if e.done[i].expires <= now then
 			table.remove(e.done, i)
@@ -155,7 +229,7 @@ local function on_finished(name, s, outcome)
 			table.remove(e.done, i)
 		end
 	end
-	e.done[#e.done + 1] = {s = s, text = text, color = color, expires = core.get_us_time() + DONE_TIME * 1e6}
+	e.done[#e.done + 1] = {s = s, text = text, color = color, label = label, expires = core.get_us_time() + DONE_TIME * 1e6}
 
 	-- the chat window shows the result itself
 	if llm.ui_is_open(name) or not core.get_player_by_name(name) then

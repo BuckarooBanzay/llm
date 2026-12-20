@@ -45,6 +45,7 @@ Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
 | `llm.vision` | false | The model accepts images: `render_view` returns PNGs (needs the `isogen` mod) |
 | `llm.max_images` | 2 | Number of most recent images sent with each request |
 | `llm.hud` | true | Show running sessions in the HUD |
+| `llm.hud_waypoints` | true | Mark where running sessions work with a waypoint |
 | `llm.notify_sound` | | Sound played when a session finishes while the window is closed, e.g. `default_dug_node` |
 | `llm.skill_mode` | `hint` | How skills reach the model: `tool`, `hint` or `auto` (see [Skills](#skills)) |
 | `llm.extra_headers` | | Extra headers, `Name: value` pairs separated by `;`. Placeholders: `{session}` (stable id of the chat tab), `{player}` |

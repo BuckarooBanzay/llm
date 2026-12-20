@@ -60,9 +60,31 @@ function Entry:add_node_snapshot(pos, node)
 	self.size = self.size + 1
 end
 
+-- grows the work area of the chat session whose tool made the change (shown as a HUD waypoint)
+local function track_area(entry)
+	local s = llm.tool_ctx and llm.tool_ctx.session
+	if not s then return end
+	local minp, maxp
+	if s.work_area then
+		minp, maxp = vector.copy(s.work_area.minp), vector.copy(s.work_area.maxp)
+	end
+	for _, part in ipairs(entry.parts) do
+		local a = part.minp or part.pos
+		local b = part.maxp or part.pos
+		if not minp then
+			minp, maxp = vector.copy(a), vector.copy(b)
+		else
+			minp = {x = math.min(minp.x, a.x), y = math.min(minp.y, a.y), z = math.min(minp.z, a.z)}
+			maxp = {x = math.max(maxp.x, b.x), y = math.max(maxp.y, b.y), z = math.max(maxp.z, b.z)}
+		end
+	end
+	s.work_area = {minp = minp, maxp = maxp}
+end
+
 function undo.commit(entry)
 	if #entry.parts == 0 then return end
 	entry.seen = nil
+	track_area(entry)
 	local stack = stacks[entry.playername] or {}
 	stacks[entry.playername] = stack
 	stack[#stack + 1] = entry

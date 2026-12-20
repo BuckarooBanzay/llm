@@ -78,7 +78,11 @@ function llm.run_tool(playername, name, arguments, ctx)
 		args = {}
 	end
 
+	-- the context of the running tool, for code deeper down (undo.commit records the session's work area)
+	local prev_ctx = llm.tool_ctx
+	llm.tool_ctx = ctx
 	local ok, res = pcall(def.func, playername, args, ctx)
+	llm.tool_ctx = prev_ctx
 	if not ok then
 		core.log("action", "[llm] tool " .. name .. " failed for " .. playername .. ": " .. tostring(res))
 		return "error: " .. tostring(res), true

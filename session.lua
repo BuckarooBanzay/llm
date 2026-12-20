@@ -552,6 +552,10 @@ function session.send(playername, s, text)
 	s.busy = true
 	s.cancel = nil
 	s.started = core.get_us_time()
+	-- where this run is happening (HUD waypoint): the player's position until a tool changes the world
+	local player = core.get_player_by_name(playername)
+	s.anchor = player and vector.round(player:get_pos()) or nil
+	s.work_area = nil
 	s.tool = nil
 	s.last_tool = nil
 	s.last_tool_failed = nil
