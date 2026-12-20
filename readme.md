@@ -20,6 +20,11 @@ Chat with an OpenAI-compatible LLM inside Luanti. The model can inspect and buil
 * `build a 20 nodes deep well`
 * `build a 10 story skyscraper with a garden on the roof`
 
+## Model recommendations
+
+* `deepseek-v4.1-flash` (low effort) good results, can be slow sometimes
+* `Qwen/Qwen4-35B-A3B` (low effort) pretty fast but quite bad with spatial reasoning (missing floors)
+
 ## Setup
 
 Add the mod to the HTTP whitelist in `minetest.conf`:
