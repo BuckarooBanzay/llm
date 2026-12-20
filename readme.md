@@ -23,7 +23,8 @@ Chat with an OpenAI-compatible LLM inside Luanti. The model can inspect and buil
 
 ## Model recommendations
 
-* `deepseek-v4.1-flash` (low effort) good results, can be slow sometimes
+* `deepseek-v4.1-flash` (low effort) good results, can be slow sometimes (my recommendation)
+* `kimi-k3.1-pro` (low effort) pretty ok but builds can have holes
 * `Qwen/Qwen4-35B-A3B` (low effort) pretty fast but quite bad with spatial reasoning (missing floors)
 * `gpt-6-luna` (low effort) pretty fast but also pretty bad results (holes in walls, etc)
 
