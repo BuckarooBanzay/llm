@@ -18,10 +18,24 @@ llm.place = place
 --   parts[node] = item to place instead (nil value text = no single item known)
 --   multi[node] = true for nodes that are a whole item but place more nodes (beds:bed_bottom)
 --   items[item] = "door" | "bed": the whole items of the parts above
-local parts, multi, items
+--   floor_doors[node] = true for door nodes whose on_place puts the door at pointed_thing.above
+local parts, multi, items, floor_doors
+
+-- door nodes that are their own item and whose on_place writes an upper "<name>_top" node, like the
+-- sliding doors of scifi_nodes (<color>_door_closed + _closed_top, opened: _door_opened + _opened_top)
+local function is_node_door(name, def)
+	local g = def.groups or {}
+	local drop = type(def.drop) == "string" and def.drop:match("^%S+") or nil
+	-- the opened state drops the closed door: it is a state, not an item
+	if drop and drop ~= "" and drop ~= name then return false end
+	return (g.door or 0) > 0 and (g.not_in_creative_inventory or 0) == 0
+		and def.on_place and def.on_place ~= core.item_place and def.on_place ~= core.rotate_node
+		and core.registered_nodes[name .. "_top"] ~= nil
+end
+
 local function classify()
 	if parts then return end
-	parts, multi, items = {}, {}, {}
+	parts, multi, items, floor_doors = {}, {}, {}, {}
 	for name, def in pairs(core.registered_nodes) do
 		local g = def.groups or {}
 		local drop = type(def.drop) == "string" and def.drop ~= "" and def.drop:match("^%S+") or nil
@@ -41,6 +55,19 @@ local function classify()
 			-- a node only an item's on_place makes (door halves): placing it directly skips that logic
 			parts[name] = drop
 			items[drop] = items[drop] or ((g.door or 0) > 0 and "door" or "other")
+		elseif is_node_door(name, def) then
+			multi[name] = true
+			items[name] = "door"
+			floor_doors[name] = true
+		end
+	end
+	-- the other states and the upper halves of those doors: only the door's own code writes them
+	for name in pairs(floor_doors) do
+		local opened = name:match("_closed$") and name:gsub("_closed$", "_opened")
+		for _, part in ipairs({name .. "_top", opened, opened and (opened .. "_top")}) do
+			if part and core.registered_nodes[part] and not multi[part] then
+				parts[part] = name
+			end
 		end
 	end
 	-- the invisible upper half of minetest_game doors
@@ -182,6 +209,10 @@ local function place_one(playername, player, entry, pos, name, def, facing)
 	-- point at the free position itself (it is buildable_to, so the item goes there), from the facing
 	-- side: wall-mounted nodes then hang on the side opposite of facing
 	local pointed = {type = "node", under = vector.copy(pos), above = vector.add(pos, to_front)}
+	if floor_doors[name] then
+		-- these doors go to pointed_thing.above: point at the floor below the position, as a player does
+		pointed = {type = "node", under = vector.offset(pos, 0, -1, 0), above = vector.copy(pos)}
+	end
 
 	local minp = vector.subtract(pos, vector.new(REACH_H, REACH_DOWN, REACH_H))
 	local maxp = vector.add(pos, vector.new(REACH_H, REACH_UP, REACH_H))

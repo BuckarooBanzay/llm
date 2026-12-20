@@ -108,7 +108,8 @@ Multi-node items: `place_item` places doors, beds and similar items through thei
 player whose look direction follows `facing` (the side a player stands on to place it: for doors the side you walk in
 from, for beds the foot end). All parts, variants (double door wings) and metadata (door state, owner) are set by the
 item's mod, and the result is undoable. `set_node` and `set_nodes` hand such items (e.g. `doors:door_wood`,
-`beds:bed`) to `place_item` automatically. The other build tools and `build_script` refuse them, and refuse their
+`beds:bed`) to `place_item` automatically. Door nodes that are their own item and write a `<name>_top` node in their
+`on_place` (the sliding doors of scifi_nodes) count as such items too; their `_top` and `_opened` nodes are parts. The other build tools and `build_script` refuse them, and refuse their
 parts (`doors:door_wood_a`, `doors:hidden`, `beds:bed_top`) with a pointer to the item to place instead. In
 `build_script`, `place(x, y, z, item, facing)` plans such an item; it is placed after all nodes are written, in the
 same undo step. When a build overwrites one half of a door or bed (VoxelManip writes run no `on_destruct`), the half
@@ -209,8 +210,8 @@ name is not `AGENTS.md` so that coding agents working on a game's code don't mis
 ## Skills
 
 Skills are short guides for one kind of build. Built in: `house`, `tower`, `bridge_road` (roads, paths, bridges),
-`terrain` (levelling, ponds, hills, gardens), `interior` (furnishing rooms) and `mesecons` (circuits; only with
-mesecons installed). The system prompt lists only their names
+`terrain` (levelling, ponds, hills, gardens), `interior` (furnishing rooms), `mesecons` (circuits; only with
+mesecons installed) and `scifi` (sliding doors, windows and lights of scifi_nodes; only with scifi_nodes installed). The system prompt lists only their names
 and descriptions, so it stays the same and cacheable; the model reads a skill's text with the `load_skill` tool when a
 task matches. A skill stays loaded for the whole chat: when the history is trimmed (`llm.max_history`), skills loaded
 in the dropped messages are added to the system prompt instead.
@@ -256,7 +257,8 @@ A skill can add functions to `build_script`: a ```` ```lua helpers ```` block in
 the skill is loaded, under the same limits. Its global functions, with the `--` comment lines directly above them,
 are listed at the end of the skill text, so the model knows their arguments. The built-in skills add
 `foundation` and `windows` (house), `wall_stair`, `battlements` and `round_battlements` (tower), `road` and
-`bridge` (bridge_road) and `flatten`, `pond` and `scatter` (terrain):
+`bridge` (bridge_road), `flatten`, `pond` and `scatter` (terrain) and `scifi_door`, `window_run` and
+`ceiling_lights` (scifi):
 
 ````markdown
 ```lua helpers
