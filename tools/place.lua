@@ -265,11 +265,22 @@ place.item_name = placeable_name
 -- orphans: halves of doors and beds whose other half was overwritten (VoxelManip writes run no
 -- on_destruct, and core.set_node over doors:hidden leaves the door below)
 
-local kinds -- node name -> "door" | "hidden" | "bed_bottom" | "bed_top"
+local kinds -- node name -> "door" | "hidden" | "bed_bottom" | "bed_top" | "door_bottom" | "door_top"
 local kind_cids
 local function orphan_kinds()
 	if kinds then return kinds end
+	classify()
 	kinds, kind_cids = {}, {}
+	-- doors that are their own item (scifi_nodes): closed/opened bottom with a matching _top above
+	for name in pairs(floor_doors) do
+		local opened = name:match("_closed$") and name:gsub("_closed$", "_opened")
+		for _, bottom in ipairs({name, opened}) do
+			if bottom and core.registered_nodes[bottom] and core.registered_nodes[bottom .. "_top"] then
+				kinds[bottom] = "door_bottom"
+				kinds[bottom .. "_top"] = "door_top"
+			end
+		end
+	end
 	local doors_api = rawget(_G, "doors")
 	local registered_doors = type(doors_api) == "table" and doors_api.registered_doors or {}
 	for name, def in pairs(core.registered_nodes) do
@@ -304,6 +315,10 @@ local function is_orphan(pos, node)
 		return kind_at(vector.offset(pos, 0, 1, 0)) ~= "hidden"
 	elseif kind == "hidden" then
 		return kind_at(vector.offset(pos, 0, -1, 0)) ~= "door"
+	elseif kind == "door_bottom" then
+		return core.get_node(vector.offset(pos, 0, 1, 0)).name ~= node.name .. "_top"
+	elseif kind == "door_top" then
+		return core.get_node(vector.offset(pos, 0, -1, 0)).name .. "_top" ~= node.name
 	elseif kind == "bed_bottom" then
 		return kind_at(vector.add(pos, core.facedir_to_dir(node.param2))) ~= "bed_top"
 	elseif kind == "bed_top" then
