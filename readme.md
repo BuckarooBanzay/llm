@@ -211,7 +211,9 @@ name is not `AGENTS.md` so that coding agents working on a game's code don't mis
 
 Skills are short guides for one kind of build. Built in: `house`, `tower`, `bridge_road` (roads, paths, bridges),
 `terrain` (levelling, ponds, hills, gardens), `interior` (furnishing rooms), `mesecons` (circuits; only with
-mesecons installed) and `scifi` (sliding doors, windows and lights of scifi_nodes; only with scifi_nodes installed). The system prompt lists only their names
+mesecons installed), `scifi` (sliding doors, windows and lights of scifi_nodes; only with scifi_nodes installed) and
+`factory_bridges` (steel catwalks, stairs, caged ladders and trapdoors; only with factory_bridges installed). The system
+prompt lists only their names
 and descriptions, so it stays the same and cacheable; the model reads a skill's text with the `load_skill` tool when a
 task matches. A skill stays loaded for the whole chat: when the history is trimmed (`llm.max_history`), skills loaded
 in the dropped messages are added to the system prompt instead.
@@ -257,8 +259,9 @@ A skill can add functions to `build_script`: a ```` ```lua helpers ```` block in
 the skill is loaded, under the same limits. Its global functions, with the `--` comment lines directly above them,
 are listed at the end of the skill text, so the model knows their arguments. The built-in skills add
 `foundation` and `windows` (house), `wall_stair`, `battlements` and `round_battlements` (tower), `road` and
-`bridge` (bridge_road), `flatten`, `pond` and `scatter` (terrain) and `scifi_door`, `window_run` and
-`ceiling_lights` (scifi):
+`bridge` (bridge_road), `flatten`, `pond` and `scatter` (terrain), `scifi_door`, `window_run` and
+`ceiling_lights` (scifi) and `steel_deck`, `catwalk`, `steel_railing`, `steel_stairs`, `steel_ladder` and `support`
+(factory_bridges):
 
 ````markdown
 ```lua helpers
