@@ -613,8 +613,17 @@ llm.register_tool("build_script", {
 			return result
 		end
 
-		local warnings = fix_attachments(ctx)
 		local b = ctx.bounds
+		-- a subtask builds only inside its area: refuse the whole plan rather than cut it
+		local task_area = util.task_area()
+		if task_area and not (util.in_area(task_area, b.minx, b.miny, b.minz)
+				and util.in_area(task_area, b.maxx, b.maxy, b.maxz)) then
+			result.error = ("the planned nodes span (%d,%d,%d) to (%d,%d,%d), outside the task area %s"):format(
+				b.minx, b.miny, b.minz, b.maxx, b.maxy, b.maxz, util.area_string(task_area))
+			result.built = "nothing (keep the script inside the task area and run it again)"
+			return result
+		end
+		local warnings = fix_attachments(ctx)
 		local res = commit(playername, ctx)
 		result.planned = ctx.count
 		result.changed = res.changed

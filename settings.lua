@@ -6,6 +6,13 @@ end
 
 local SKILL_MODES = {tool = true, hint = true, auto = true}
 
+local SUBTASK_MODES = {off = true, sequential = true, parallel = true}
+
+local function subtasks()
+	local mode = (s:get("llm.subtasks") or ""):trim():lower()
+	return SUBTASK_MODES[mode] and mode or "sequential"
+end
+
 local function skill_mode()
 	local mode = (s:get("llm.skill_mode") or ""):trim():lower()
 	return SKILL_MODES[mode] and mode or "hint"
@@ -40,6 +47,9 @@ function llm.config()
 		hud_waypoints = s:get_bool("llm.hud_waypoints", true),
 		notify_sound = (s:get("llm.notify_sound") or ""):trim(),
 		skill_mode = skill_mode(),
+		subtasks = subtasks(),
+		max_subtasks = num("llm.max_subtasks", 8),
+		subtask_model = (s:get("llm.subtask_model") or ""):trim(),
 	}
 end
 

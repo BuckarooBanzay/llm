@@ -10,13 +10,21 @@ local stacks = {} -- playername -> list of entries
 local Entry = {}
 Entry.__index = Entry
 
+-- the chat session of the running tool (llm.tool_ctx), if any
+local function tool_session()
+	return llm.tool_ctx and llm.tool_ctx.session
+end
+
+-- entries are tagged with the uid of the chat session whose tool made them (undo_subtask, merge_session)
 function undo.begin(playername, label)
+	local s = tool_session()
 	return setmetatable({
 		playername = playername,
 		label = label or "change",
 		parts = {},
 		size = 0,
 		seen = {},
+		session = s and s.uid,
 	}, Entry)
 end
 
@@ -62,8 +70,9 @@ end
 
 -- grows the work area of the chat session whose tool made the change (shown as a HUD waypoint)
 local function track_area(entry)
-	local s = llm.tool_ctx and llm.tool_ctx.session
+	local s = tool_session()
 	if not s then return end
+	llm.tool_ctx.changed = true -- counted as a build call (subtask reports)
 	local minp, maxp
 	if s.work_area then
 		minp, maxp = vector.copy(s.work_area.minp), vector.copy(s.work_area.maxp)
@@ -138,16 +147,64 @@ local function restore(entry)
 	end
 end
 
-function undo.undo(playername, steps)
+-- reverts the last steps entries; with uid only the entries of that chat session
+function undo.undo(playername, steps, uid)
 	local stack = stacks[playername] or {}
 	local done = {}
-	for _ = 1, steps do
-		local entry = table.remove(stack)
-		if not entry then break end
-		restore(entry)
-		done[#done + 1] = entry.label
+	local i = #stack
+	while #done < steps and i >= 1 do
+		local entry = stack[i]
+		if not uid or entry.session == uid then
+			table.remove(stack, i)
+			restore(entry)
+			done[#done + 1] = entry.label
+		end
+		i = i - 1
 	end
-	return done, #stack
+	return done, uid and undo.count_session(playername, uid) or #stack
+end
+
+-- reverts all entries of a chat session, newest first
+function undo.undo_session(playername, uid)
+	return undo.undo(playername, math.huge, uid)
+end
+
+-- number of entries of a chat session
+function undo.count_session(playername, uid)
+	local n = 0
+	for _, e in ipairs(stacks[playername] or {}) do
+		if e.session == uid then n = n + 1 end
+	end
+	return n
+end
+
+-- merges the entries of a chat session (a finished subtask) into one, at the place of its newest entry, so a
+-- build split into subtasks does not push older steps off the stack
+function undo.merge_session(playername, uid, label)
+	local stack = stacks[playername]
+	if not stack then return end
+	local merged, last
+	for i, e in ipairs(stack) do
+		if e.session == uid then
+			if not merged then
+				merged = setmetatable({playername = playername, label = label or e.label, parts = {}, size = 0,
+					session = uid}, Entry)
+			end
+			for _, part in ipairs(e.parts) do merged.parts[#merged.parts + 1] = part end
+			merged.size = merged.size + e.size
+			last = i
+		end
+	end
+	if not merged then return end
+	local res = {}
+	for i, e in ipairs(stack) do
+		if i == last then
+			res[#res + 1] = merged
+		elseif e.session ~= uid then
+			res[#res + 1] = e
+		end
+	end
+	stacks[playername] = res
 end
 
 function undo.count(playername)
@@ -159,16 +216,18 @@ core.register_on_leaveplayer(function(player)
 end)
 
 llm.register_tool("undo", {
-	description = "Revert the most recent world changes made by build tools (node metadata is not restored).",
+	description = "Revert the most recent world changes made by build tools (node metadata is not restored). "
+		.. "In a subtask only its own changes are reverted.",
 	parameters = {
 		type = "object",
 		properties = {
 			steps = {type = "integer", description = "number of changes to revert, default 1"},
 		},
 	},
-	func = function(playername, args)
+	func = function(playername, args, ctx)
 		local steps = llm.util.int(args.steps, "steps", 1, 1, MAX_ENTRIES)
-		local done, remaining = undo.undo(playername, steps)
+		local s = ctx and ctx.session
+		local done, remaining = undo.undo(playername, steps, s and s.task and s.uid)
 		if #done == 0 then
 			return "nothing to undo"
 		end

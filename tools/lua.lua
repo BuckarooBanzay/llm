@@ -56,7 +56,9 @@ llm.register_tool("run_lua", {
 			p = vector.round(p)
 			if type(node) == "string" then node = {name = node} end
 			node.name = util.build_node(node.name)
-			if core.is_protected(p, playername) then
+			local task_area = util.task_area()
+			if core.is_protected(p, playername)
+					or (task_area and not util.in_area(task_area, p.x, p.y, p.z)) then
 				return false
 			end
 			entry:add_node(p)

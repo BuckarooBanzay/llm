@@ -66,3 +66,13 @@ llm.notify_sound (Finish notification sound) string
 # hint = also suggest the skills whose keywords occur in a message (in its [context: ...] line);
 # auto = attach the matching skills to the message right away (no extra request, for weaker models)
 llm.skill_mode (Skill selection) enum hint tool,hint,auto
+
+# Whether a chat may split a large job into subtasks, each run in its own chat tab (run_subtask):
+# off = no subtasks; sequential = one at a time; parallel = several at once in separate, non-overlapping areas
+llm.subtasks (Subtasks) enum sequential off,sequential,parallel
+
+# Maximum number of subtasks a chat may start per player message
+llm.max_subtasks (Max subtasks per message) int 8 1 100
+
+# Model for subtasks, e.g. a cheaper one (empty = llm.model)
+llm.subtask_model (Subtask model) string

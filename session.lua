@@ -8,8 +8,9 @@ llm.session = session
 local players = {} -- playername -> {sessions = {}, current = n, next_id = n}
 
 -- callbacks run whenever a session changes: fn(playername, s, event)
--- event is nil, or {finished = "done" | "error" | "stopped" | "limit" | "question"} when the agent loop ends
--- ("question": paused by ask_user, s.waiting = {call_id, question, options, iteration} until answered)
+-- event is nil, or {finished = "done" | "error" | "stopped" | "limit" | "question" | "closed"} when the agent loop
+-- ends ("question": paused by ask_user, s.waiting = {call_id, question, options, iteration} until answered;
+-- "closed": the tab was closed while it was running)
 local update_callbacks = {}
 
 function llm.register_on_session_update(fn)
@@ -21,12 +22,15 @@ local function notify(playername, s, event)
 		fn(playername, s, event)
 	end
 end
+session.notify = notify
 
 local function new_uid()
 	return string.format("llm_%x%06x%08x", os.time(), core.get_us_time() % 0x1000000, math.random(0, 0x7fffffff))
 end
 
-function session.new(playername, pdata)
+-- a new chat tab, which becomes the current one. With parent (a subtask) it goes after the parent and its other
+-- children instead, and the current tab stays.
+function session.new(playername, pdata, parent)
 	pdata = pdata or session.get_pdata(playername)
 	local s = {
 		id = pdata.next_id,
@@ -36,9 +40,24 @@ function session.new(playername, pdata)
 		skills = {}, -- names of the skills loaded in this chat -> true
 	}
 	pdata.next_id = pdata.next_id + 1
-	pdata.sessions[#pdata.sessions + 1] = s
-	pdata.current = #pdata.sessions
+	local at = parent and table.indexof(pdata.sessions, parent) or -1
+	if at > 0 then
+		at = at + 1
+		while pdata.sessions[at] and pdata.sessions[at].parent_uid == parent.uid do at = at + 1 end
+		table.insert(pdata.sessions, at, s)
+		if at <= pdata.current then pdata.current = pdata.current + 1 end
+	else
+		pdata.sessions[#pdata.sessions + 1] = s
+		if not parent then pdata.current = #pdata.sessions end
+	end
 	return s
+end
+
+-- the session of a player with the given uid
+function session.by_uid(playername, uid)
+	for _, s in ipairs(session.get_pdata(playername).sessions) do
+		if s.uid == uid then return s end
+	end
 end
 
 function session.get_pdata(playername)
@@ -70,14 +89,35 @@ function session.save(playername)
 	end
 end
 
+-- closes a tab and its subtasks
 function session.close(playername, index)
 	local pdata = session.get_pdata(playername)
-	local s = table.remove(pdata.sessions, index)
-	if s then s.closed = true end
-	if #pdata.sessions == 0 then
+	local s = pdata.sessions[index]
+	if not s then return end
+	local current = pdata.sessions[pdata.current]
+	local closing, kept = {}, {}
+	for _, c in ipairs(pdata.sessions) do
+		if c == s or c.parent_uid == s.uid then
+			closing[#closing + 1] = c
+		else
+			kept[#kept + 1] = c
+		end
+	end
+	pdata.sessions = kept
+	if #kept == 0 then
 		session.new(playername, pdata)
 	end
-	pdata.current = math.max(1, math.min(pdata.current, #pdata.sessions))
+	local cur = table.indexof(pdata.sessions, current)
+	pdata.current = cur > 0 and cur or math.max(1, math.min(index, #pdata.sessions))
+	-- a running loop ends at its next step (it checks s.closed); whoever waits for it learns it now
+	for _, c in ipairs(closing) do
+		c.closed = true
+		if c.busy then
+			c.busy = false
+			c.status = "closed"
+			notify(playername, c, {finished = "closed"})
+		end
+	end
 	session.save(playername)
 end
 
@@ -85,15 +125,18 @@ end
 -- the request prefix; changing state goes into the [context: ...] line of each user message instead.
 -- The chat's starting point (s.origin) is fixed for the whole chat, so it does not break caching between turns.
 -- reloaded: names of loaded skills whose text was trimmed from the history (added at the end)
-local function system_prompt(playername, s, reloaded)
+-- hidden: {plan = true} when the last update_plan result, {task = true} when a subtask's first message (its
+-- instructions) was trimmed from the history: they are added at the end
+local function system_prompt(playername, s, reloaded, hidden)
+	hidden = hidden or {}
 	local cfg = llm.config()
 	local game = core.get_game_info and core.get_game_info()
 	local game_name = game and (game.title or game.id) or "unknown"
 	local vision = cfg.vision and core.get_modpath("isogen") ~= nil
 	local has_tool = function(name)
-		local def = llm.tools[name]
-		return def and (not def.privs or core.check_player_privs(playername, def.privs))
+		return llm.tool_usable(playername, name, s)
 	end
+	local task = s.task
 
 	local L = {}
 	local function add_line(text) L[#L + 1] = text end
@@ -128,6 +171,10 @@ local function system_prompt(playername, s, reloaded)
 		add_line("5. Check: read the tool results ('oriented', warnings) and fix what is wrong. After larger builds, "
 			.. "look at them with render_view (text grids only, images are disabled) and fix what is wrong.")
 	end
+	if has_tool("update_plan") then
+		add_line("6. Larger jobs with several parts: write the steps down with update_plan first and update their "
+			.. "status as you go.")
+	end
 
 	add_line("")
 	add_line("# Building sense")
@@ -136,7 +183,9 @@ local function system_prompt(playername, s, reloaded)
 		.. "a light about every 6 nodes.")
 	add_line("- Use 2-3 contrasting materials (foundation, walls, trim/corners); avoid flat featureless walls. "
 		.. "Roofs overhang by 1.")
-	if has_tool("ask_user") then
+	if task then
+		add_line("- Vague instructions: choose sensible defaults and build; you cannot ask anyone.")
+	elseif has_tool("ask_user") then
 		add_line("- Vague requests: choose sensible defaults and build. Ask (ask_user) only when the answer changes "
 			.. "what you would build and you cannot find it out yourself (where it goes, style, size), or before "
 			.. "huge (more than about 10000 nodes) or destructive changes. Ask one short question, offer options "
@@ -204,8 +253,30 @@ local function system_prompt(playername, s, reloaded)
 	add_line("")
 	add_line("# Errors and undo")
 	add_line("- Protected area: choose another spot or tell the player. 'area too large': split the job.")
-	add_line("- undo reverts the player's last build step (shared with their other chats). Only undo your own "
-		.. "mistakes, and say so.")
+	if task then
+		add_line("- undo reverts your own last build step. Only undo your mistakes, and say so in the report.")
+	else
+		add_line("- undo reverts the player's last build step (shared with their other chats). Only undo your own "
+			.. "mistakes, and say so.")
+	end
+
+	if has_tool("run_subtask") then
+		local cfg_subtasks = cfg.subtasks
+		add_line("")
+		add_line("# Subtasks")
+		add_line("- A large job with separate parts (several buildings, a house and its garden, a long wall in "
+			.. "sections) can be split: write the plan with update_plan, then hand parts to run_subtask. A subtask "
+			.. "runs in its own chat with its own context and returns a short report, which keeps your context "
+			.. "small. Do small jobs yourself.")
+		add_line("- Subtasks know only what you tell them: give each exact coordinates or an area, the materials "
+			.. "(palette) and how it connects to the other parts (door positions, floor heights, where a road ends).")
+		add_line("- After the subtasks, check the result (render_view, get_area) and fix the joints between the "
+			.. "parts. continue_subtask lets an unfinished subtask go on; undo_subtask reverts all of its changes.")
+		if cfg_subtasks == "parallel" then
+			add_line("- run_subtask with wait=false starts a subtask in the background (it needs an area that does "
+				.. "not overlap other running subtasks); collect the reports with wait_subtasks before you reply.")
+		end
+	end
 
 	local notes = llm.notes()
 	if notes.game then
@@ -235,6 +306,13 @@ local function system_prompt(playername, s, reloaded)
 		end
 	end
 
+	if hidden.plan and s.plan then
+		add_line("")
+		add_line("# Current plan")
+		add_line("Your plan so far (update_plan; the message is no longer shown):")
+		add_line(llm.plan.text(s.plan))
+	end
+
 	local origin = s.origin
 	if origin and origin.pos then
 		add_line("")
@@ -249,10 +327,30 @@ local function system_prompt(playername, s, reloaded)
 			.. "something.")
 	end
 
-	add_line("")
-	add_line("# Replies")
-	add_line("Plain text, 1-3 short sentences: say what you built and where (coordinates). No long lists. "
-		.. "Only **bold** and `code` are rendered.")
+	if task then
+		add_line("")
+		add_line("# Task")
+		add_line("You are a worker for another chat, which split a larger job and gave you one part of it in the "
+			.. "first message. Do only this task. No one reads your replies until you finish, so don't ask "
+			.. "questions; pick sensible defaults.")
+		if task.area then
+			add_line("- Stay inside the area " .. llm.util.area_string(task.area) .. ": build tools skip nodes "
+				.. "outside it and build_script refuses plans that leave it.")
+		end
+		if hidden.task then
+			add_line("- Your instructions (the first message is no longer shown):")
+			add_line(task.instructions)
+		end
+		add_line("")
+		add_line("# Replies")
+		add_line("When the task is done, end with a short plain-text report: what you built, key coordinates "
+			.. "(doors, floor heights, where stairs, paths or roads connect) and problems left open.")
+	else
+		add_line("")
+		add_line("# Replies")
+		add_line("Plain text, 1-3 short sentences: say what you built and where (coordinates). No long lists. "
+			.. "Only **bold** and `code` are rendered.")
+	end
 	return table.concat(L, "\n")
 end
 
@@ -356,7 +454,22 @@ local function request_messages(playername, s)
 		table.sort(reloaded)
 	end
 
-	local out = {{role = "system", content = system_prompt(playername, s, reloaded)}}
+	-- the plan once its last update_plan result is trimmed, a subtask's instructions once its first message is
+	local hidden = {}
+	if start > 1 then
+		if s.plan then
+			hidden.plan = true
+			for k = start, #msgs do
+				if msgs[k].role == "tool" and msgs[k].name == "update_plan" and not msgs[k].failed then
+					hidden.plan = nil
+					break
+				end
+			end
+		end
+		hidden.task = s.task and s.task.instructions and true or nil
+	end
+
+	local out = {{role = "system", content = system_prompt(playername, s, reloaded, hidden)}}
 	local i = start
 	while i <= #msgs do
 		local m = msgs[i]
@@ -448,6 +561,8 @@ end
 local function finish(playername, s, status, outcome)
 	s.busy = false
 	s.cancel = nil
+	s.on_cancel = nil
+	s.subtask_wait = nil
 	s.tool = nil
 	s.status = status or ""
 	session.save(playername)
@@ -488,32 +603,38 @@ local function run_tools(playername, s, calls, i, iteration)
 			return run_tools(playername, s, calls, i, iteration)
 		end
 		local ctx = {session = s}
-		local result, failed, image = llm.run_tool(playername, name, tc["function"].arguments, ctx)
-		if ctx.await and not failed then
-			-- ask_user: the answer becomes this call's result; later calls of the batch are not run
-			for k = i + 1, #calls do
-				add(s, {role = "tool", tool_call_id = calls[k].id, name = calls[k]["function"].name, failed = true,
-					content = "error: not executed: ask_user must be the last tool call"})
+		llm.run_tool_async(playername, name, tc["function"].arguments, ctx, function(result, failed, image)
+			if s.closed then return end
+			if ctx.await and not failed then
+				-- ask_user: the answer becomes this call's result; later calls of the batch are not run
+				for k = i + 1, #calls do
+					add(s, {role = "tool", tool_call_id = calls[k].id, name = calls[k]["function"].name, failed = true,
+						content = "error: not executed: ask_user must be the last tool call"})
+				end
+				s.tool = nil
+				s.last_tool = name
+				s.last_tool_failed = nil
+				s.waiting = {call_id = tc.id, question = ctx.await.question, options = ctx.await.options,
+					iteration = iteration}
+				return finish(playername, s, "waiting for your answer", "question")
 			end
+			if image then
+				-- core.encode_base64 omits the "=" padding, which strict decoders reject
+				image = core.encode_base64(image)
+				image = image .. ("="):rep((4 - #image % 4) % 4)
+			end
+			-- images stay in memory only (not stored)
+			add(s, {role = "tool", tool_call_id = tc.id, name = name, content = result, failed = failed or nil,
+				image = image})
+			-- counted for subtask reports
+			s.stats = s.stats or {build_calls = 0, failed_tools = 0}
+			if failed then s.stats.failed_tools = s.stats.failed_tools + 1 end
+			if ctx.changed then s.stats.build_calls = s.stats.build_calls + 1 end
 			s.tool = nil
 			s.last_tool = name
-			s.last_tool_failed = nil
-			s.waiting = {call_id = tc.id, question = ctx.await.question, options = ctx.await.options,
-				iteration = iteration}
-			return finish(playername, s, "waiting for your answer", "question")
-		end
-		if image then
-			-- core.encode_base64 omits the "=" padding, which strict decoders reject
-			image = core.encode_base64(image)
-			image = image .. ("="):rep((4 - #image % 4) % 4)
-		end
-		-- images stay in memory only (not stored)
-		add(s, {role = "tool", tool_call_id = tc.id, name = name, content = result, failed = failed or nil,
-			image = image})
-		s.tool = nil
-		s.last_tool = name
-		s.last_tool_failed = failed and true or nil
-		core.after(0, run_tools, playername, s, calls, i + 1, iteration)
+			s.last_tool_failed = failed and true or nil
+			core.after(0, run_tools, playername, s, calls, i + 1, iteration)
+		end)
 	end)
 end
 
@@ -522,7 +643,8 @@ function step(playername, s, iteration)
 	s.status = iteration > 1 and ("thinking (step " .. iteration .. ")…") or "thinking…"
 	notify(playername, s)
 
-	llm.chat_completion(request_messages(playername, s), llm.get_tool_defs(playername), function(msg, err)
+	local model = s.task and llm.config().subtask_model or ""
+	llm.chat_completion(request_messages(playername, s), llm.get_tool_defs(playername, s), function(msg, err)
 		if s.closed then return end
 		if s.cancel then
 			add(s, {role = "info", content = "stopped"})
@@ -555,11 +677,12 @@ function step(playername, s, iteration)
 		end
 
 		run_tools(playername, s, calls, 1, iteration)
-	end, {session = s.uid, player = playername, step = iteration})
+	end, {session = s.uid, player = playername, step = iteration, model = model ~= "" and model or nil})
 end
 
--- send a user message in a session and run the agent loop
-function session.send(playername, s, text)
+-- send a user message in a session and run the agent loop.
+-- opts.context: [context: ...] line to use instead of the player's current one (subtasks get their parent's)
+function session.send(playername, s, text, opts)
 	if s.busy then
 		return false, "this session is still busy"
 	end
@@ -585,7 +708,8 @@ function session.send(playername, s, text)
 	-- skills whose keywords occur in the message: hinted at or attached (llm.skill_mode)
 	local mode = llm.config().skill_mode
 	local matched = {}
-	if mode ~= "tool" and llm.tools.load_skill then
+	-- subtasks get only the skills their parent named, to keep their context small
+	if mode ~= "tool" and llm.tools.load_skill and not s.task then
 		s.skills = s.skills or {}
 		for _, name in ipairs(llm.match_skills(playername, text)) do
 			if not s.skills[name] then matched[#matched + 1] = name end
@@ -615,7 +739,7 @@ function session.send(playername, s, text)
 	s.pending_skills = nil
 	local removed = s.dropped_skills
 	s.dropped_skills = nil
-	add(s, {role = "user", content = text, context = player_context(playername, hints),
+	add(s, {role = "user", content = text, context = opts and opts.context or player_context(playername, hints),
 		skills = attached, skills_removed = removed})
 	if attached then
 		add(s, {role = "info", content = "skills attached: " .. table.concat(attached, ", ")})
@@ -630,6 +754,8 @@ function session.send(playername, s, text)
 	s.tool = nil
 	s.last_tool = nil
 	s.last_tool_failed = nil
+	s.stats = {build_calls = 0, failed_tools = 0}
+	s.subtasks_started = 0 -- run_subtask calls for this message (llm.max_subtasks)
 	session.save(playername)
 	step(playername, s, 1)
 	return true
@@ -732,5 +858,7 @@ function session.stop(playername, s)
 		s.cancel = true
 		s.status = "stopping…"
 		notify(playername, s)
+		-- e.g. stops the subtask it waits for
+		if s.on_cancel then s.on_cancel() end
 	end
 end

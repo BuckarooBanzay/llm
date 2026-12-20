@@ -22,6 +22,8 @@ llm.register_tool("ask_user", {
 		},
 		required = {"question"},
 	},
+	-- subtasks run unattended
+	available = function(s) return not s.task end,
 	func = function(_, args, ctx)
 		if not ctx or not ctx.session then
 			error("ask_user only works in a chat session")

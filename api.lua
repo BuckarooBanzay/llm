@@ -51,12 +51,13 @@ local function log_request(cfg, ctx, res, bytes, seconds)
 		end
 	end
 	core.log("action", ("[llm] request %s, player %s, session %s, step %s: %s"):format(
-		cfg.model, tostring(ctx.player or "?"), tostring(ctx.session or "?"), tostring(ctx.step or "?"),
+		ctx.model or cfg.model, tostring(ctx.player or "?"), tostring(ctx.session or "?"), tostring(ctx.step or "?"),
 		table.concat(parts, ", ")))
 end
 
 -- POST a chat completion request.
--- ctx = {session = <chat tab id>, player = <playername>} (optional, for header placeholders)
+-- ctx = {session = <chat tab id>, player = <playername>} (optional, for header placeholders);
+-- ctx.model replaces llm.model
 -- cb(message, err): message is choices[1].message of the response
 function llm.chat_completion(messages, tools, cb, ctx)
 	local cfg_err = llm.config_error()
@@ -66,7 +67,7 @@ function llm.chat_completion(messages, tools, cb, ctx)
 	local cfg = llm.config()
 
 	local body = {
-		model = cfg.model,
+		model = ctx and ctx.model or cfg.model,
 		messages = messages,
 	}
 	if tools and #tools > 0 then

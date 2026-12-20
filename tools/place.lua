@@ -171,6 +171,11 @@ local function place_one(playername, player, entry, pos, name, def, facing)
 		res.error = "position is protected"
 		return res
 	end
+	local task_area = util.task_area()
+	if task_area and not util.in_area(task_area, pos.x, pos.y, pos.z) then
+		res.error = "position is outside the task area " .. util.area_string(task_area)
+		return res
+	end
 
 	local to_front = rotation.DIRS[facing]
 	local placer = make_placer(player, vector.multiply(to_front, -1))

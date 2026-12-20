@@ -99,3 +99,18 @@ function util.build_node(name, argname)
 	if refusal then util.fail("%s", refusal) end
 	return name
 end
+
+-- the build area of the subtask whose tool is running ({minp, maxp}), or nil outside a subtask
+function util.task_area()
+	local s = llm.tool_ctx and llm.tool_ctx.session
+	return s and s.task and s.task.area
+end
+
+function util.in_area(area, x, y, z)
+	return x >= area.minp.x and x <= area.maxp.x and y >= area.minp.y and y <= area.maxp.y
+		and z >= area.minp.z and z <= area.maxp.z
+end
+
+function util.area_string(area)
+	return core.pos_to_string(area.minp) .. " to " .. core.pos_to_string(area.maxp)
+end

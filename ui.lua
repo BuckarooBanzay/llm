@@ -113,6 +113,21 @@ local function render_message(m)
 	end
 end
 
+local PLAN_COLORS = {done = "#a6e22e", doing = "#e6db74", failed = "#ff7070", todo = "#c8c8c8"}
+local PLAN_MAX_LINES = 3
+
+-- the plan (update_plan) as one wrapped checklist line: markup and its height
+local function plan_markup(items)
+	local parts, len = {}, 0
+	for _, it in ipairs(items) do
+		local text = llm.plan.MARKS[it.status] .. " " .. it.title
+		len = len + #text + 3
+		parts[#parts + 1] = "<style color=" .. (PLAN_COLORS[it.status] or "#c8c8c8") .. ">" .. ht(text) .. "</style>"
+	end
+	local lines = math.min(PLAN_MAX_LINES, math.max(1, math.ceil((len + 6) / CHARS_PER_LINE)))
+	return "<b>Plan:</b> " .. table.concat(parts, "  ·  "), 0.15 + lines * WRAP_H
+end
+
 local function formspec(name)
 	local s, pdata = session.current(name)
 	local st = get_state(name)
@@ -144,10 +159,18 @@ local function formspec(name)
 	fs[#fs + 1] = "tooltip[close_session;Delete this chat session]"
 	fs[#fs + 1] = "tooltip[clear;Clear the history of this chat session]"
 
+	-- plan checklist, above the history
+	local hist_y, hist_h = HIST_Y, HIST_H
+	if s.plan then
+		local markup, h = plan_markup(s.plan)
+		fs[#fs + 1] = ("hypertext[%f,%f;%f,%f;plan;%s]"):format(HIST_X, HIST_Y, HIST_W + 0.4, h, esc(markup))
+		hist_y, hist_h = HIST_Y + h + 0.05, HIST_H - h - 0.05
+	end
+
 	-- history
-	fs[#fs + 1] = ("box[%f,%f;%f,%f;#00000060]"):format(HIST_X, HIST_Y, HIST_W + 0.4, HIST_H)
+	fs[#fs + 1] = ("box[%f,%f;%f,%f;#00000060]"):format(HIST_X, hist_y, HIST_W + 0.4, hist_h)
 	fs[#fs + 1] = ("scroll_container[%f,%f;%f,%f;hist;vertical;%f]"):format(
-		HIST_X, HIST_Y, HIST_W, HIST_H, SCROLL_FACTOR)
+		HIST_X, hist_y, HIST_W, hist_h, SCROLL_FACTOR)
 	local y = 0.1
 	local first = math.max(1, #s.messages - MAX_RENDERED + 1)
 	if first > 1 then
@@ -172,14 +195,14 @@ local function formspec(name)
 	end
 	fs[#fs + 1] = "scroll_container_end[]"
 
-	local max = math.max(0, math.ceil((y + 0.2 - HIST_H) / SCROLL_FACTOR))
+	local max = math.max(0, math.ceil((y + 0.2 - hist_h) / SCROLL_FACTOR))
 	st.scroll_max = max
 	if st.follow or st.scroll > max then
 		st.scroll = max
 	end
 	fs[#fs + 1] = ("scrollbaroptions[min=0;max=%d;smallstep=10;largestep=%d;thumbsize=%d]"):format(
-		max, math.floor(HIST_H / SCROLL_FACTOR * 0.8), math.floor(HIST_H / SCROLL_FACTOR))
-	fs[#fs + 1] = ("scrollbar[%f,%f;0.35,%f;vertical;hist;%d]"):format(HIST_X + HIST_W + 0.05, HIST_Y, HIST_H, st.scroll)
+		max, math.floor(hist_h / SCROLL_FACTOR * 0.8), math.floor(hist_h / SCROLL_FACTOR))
+	fs[#fs + 1] = ("scrollbar[%f,%f;0.35,%f;vertical;hist;%d]"):format(HIST_X + HIST_W + 0.05, hist_y, hist_h, st.scroll)
 
 	-- status + input
 	local status = s.status or ""
@@ -300,6 +323,7 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 	elseif fields.clear then
 		if not s.busy then
 			s.messages = {}
+			s.plan = nil
 			s.waiting = nil
 			s.status = ""
 			session.save(name)
@@ -318,9 +342,9 @@ core.register_on_leaveplayer(function(player)
 end)
 
 core.register_chatcommand("llm", {
-	params = "[message] | skills [load|unload <name>]",
+	params = "[message] | skills [load|unload <name>] | task <instructions>",
 	description = "Open the LLM chat assistant (optionally sending a message); skills: list, load or unload "
-		.. "the skills of the current chat",
+		.. "the skills of the current chat; task: start a background subtask of the current chat in a new tab",
 	privs = {llm = true},
 	func = function(name, param)
 		if not core.get_player_by_name(name) then
@@ -329,6 +353,10 @@ core.register_chatcommand("llm", {
 		param = param:trim()
 		-- exactly "skills", "skills load <name>" or "skills unload <name>"; anything else is a message
 		local sub_cmd, skill = param:match("^skills%s+(%a+)%s+([%w_%-]+)$")
+		local task = param:match("^task%s+(.+)$")
+		if task then
+			return llm.subtask.start_background(name, task)
+		end
 		if param == "skills" then
 			return true, session.skills_list(name, session.current(name))
 		elseif skill and (sub_cmd == "load" or sub_cmd == "unload") then

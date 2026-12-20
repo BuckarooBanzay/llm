@@ -16,6 +16,7 @@ local COLORS = {
 	stopped = 0x9A9A9A,
 	limit = 0xFFA040,
 	question = COLOR_QUESTION,
+	closed = 0x9A9A9A,
 }
 local LABELS = {
 	done = "done",
@@ -23,6 +24,7 @@ local LABELS = {
 	stopped = "stopped",
 	limit = "tool limit reached",
 	question = "asks",
+	closed = "closed",
 }
 
 -- playername -> {ids = {hud ids}, lines = {{text, color}}, done = {{s, text, color, label, expires}},
@@ -46,14 +48,21 @@ local function elapsed(s)
 	return ("%dm%02ds"):format(math.floor(sec / 60), sec % 60)
 end
 
+-- subtasks are indented under their parent (their titles start with "↳")
+local function prefix(s)
+	return s.parent_uid and "   " or "llm: "
+end
+
 local function busy_line(s, max_steps)
-	local parts = {"llm: " .. shorten(s.title, MAX_TITLE)}
+	local parts = {prefix(s) .. shorten(s.title, MAX_TITLE)}
 	if s.cancel then
 		parts[#parts + 1] = "stopping"
 	else
 		parts[#parts + 1] = ("step %d/%d"):format(s.step or 1, max_steps)
 	end
-	if s.tool then
+	if s.subtask_wait then
+		parts[#parts + 1] = "waiting for subtask: " .. shorten(s.subtask_wait, MAX_TITLE)
+	elseif s.tool then
 		parts[#parts + 1] = "running " .. s.tool
 	elseif s.last_tool then
 		parts[#parts + 1] = s.last_tool .. (s.last_tool_failed and " (failed)" or "")
@@ -235,7 +244,7 @@ local function on_finished(name, s, outcome)
 	local e = get_entry(name)
 	local color = COLORS[outcome] or COLORS.done
 	local label = LABELS[outcome] or outcome
-	local text = ("llm: %s · %s · %s"):format(shorten(s.title, MAX_TITLE), label, elapsed(s))
+	local text = ("%s%s · %s · %s"):format(prefix(s), shorten(s.title, MAX_TITLE), label, elapsed(s))
 	for i = #e.done, 1, -1 do
 		if e.done[i].s == s then
 			table.remove(e.done, i)
@@ -247,8 +256,9 @@ local function on_finished(name, s, outcome)
 			expires = core.get_us_time() + DONE_TIME * 1e6}
 	end
 
-	-- the chat window shows the result itself
-	if llm.ui_is_open(name) or not core.get_player_by_name(name) then
+	-- the chat window shows the result itself; a subtask's report goes to the chat that waited for it
+	if llm.ui_is_open(name) or not core.get_player_by_name(name) or (s.task and s.task.delivered)
+			or outcome == "closed" then
 		return
 	end
 	local msg = "[llm] " .. shorten(s.title, MAX_TITLE) .. " " .. label

@@ -3,7 +3,8 @@
 Chat with an OpenAI-compatible LLM inside Luanti. The model can inspect and build in the world through built-in tools.
 
 * `/llm` opens the chat window. `/llm <message>` sends a message to the current session and opens it.
-  `/llm skills` lists and loads or unloads [skills](#skills).
+  `/llm skills` lists and loads or unloads [skills](#skills). `/llm task <instructions>` starts a
+  [subtask](#plans-and-subtasks) of the current chat in the background.
 * Chat sessions are tabs (`+` creates a new one). Each tab shows the history, including tool calls and their results.
 * Sessions are stored per player and survive restarts.
 * Requires the `llm` privilege. Build tools respect area protection.
@@ -56,6 +57,9 @@ Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
 | `llm.hud_waypoints` | true | Mark where running sessions work with a waypoint |
 | `llm.notify_sound` | | Sound played when a session finishes while the window is closed, e.g. `default_dug_node` |
 | `llm.skill_mode` | `hint` | How skills reach the model: `tool`, `hint` or `auto` (see [Skills](#skills)) |
+| `llm.subtasks` | `sequential` | [Subtasks](#plans-and-subtasks): `off`, `sequential` (one at a time) or `parallel` |
+| `llm.max_subtasks` | 8 | Subtasks a chat may start per player message |
+| `llm.subtask_model` | | Model for subtasks, e.g. a cheaper one (empty = `llm.model`) |
 | `llm.extra_headers` | | Extra headers, `Name: value` pairs separated by `;`. Placeholders: `{session}` (stable id of the chat tab), `{player}` |
 
 For `opencode.ai` endpoints the `x-opencode-session: {session}` header is sent automatically (unless `llm.extra_headers` sets it).
@@ -152,9 +156,41 @@ result, so the run continues where it stopped. It must be the last tool call of 
 The system prompt tells the model to ask only when the answer changes what it builds and it cannot find it out itself,
 or before huge or destructive changes.
 
-Undo: `undo` reverts the last build changes of the player. Snapshots are kept in memory (20 steps) and are lost on restart. Node metadata is not restored.
+Undo: `undo` reverts the last build changes of the player (in a subtask: only the subtask's own changes). Snapshots
+are kept in memory (20 steps) and are lost on restart. Node metadata is not restored.
 
 Admin: `run_lua` runs arbitrary, **unsandboxed** Lua code. It is only offered to players with the `server` privilege. Its `set_node`/`build` helpers can be undone; direct `core.*` calls cannot.
+
+## Plans and subtasks
+
+Plan: `update_plan {items = [{id, title, status = todo|doing|done|failed, area?}]}` keeps a checklist of the model's
+steps in the chat. The chat window shows it above the history (`Clear` removes it) and it is stored with the chat.
+When history trimming drops the last `update_plan` result, the current plan is added to the system prompt.
+
+Subtasks split a large job: `run_subtask {title, instructions, area?, skills?, palette?}` opens a new chat tab
+(`↳ <title>`, after its parent) that gets the instructions (with the area and materials) as its first message and
+runs its own agent loop with its own `llm.max_tool_iterations` budget. The parent waits ("waiting for subtask" in its
+status line and the HUD) and gets a report back: the subtask's final reply plus what the engine saw itself (the box
+it changed, build calls, failed tool calls, steps, end status). Large `get_area` dumps, scripts and images stay in
+the subtask, so the parent's context stays small.
+
+* Subtasks get a `# Task` section in their system prompt: do only this task, don't ask (`ask_user` is not offered),
+  end with a report (what was built, key coordinates, open problems). They cannot start subtasks themselves.
+* With an `area`, build tools in the subtask skip nodes outside it (`skipped_outside_task_area` in the result),
+  `place_item` refuses such positions and `build_script` refuses plans that leave it.
+* Skills: a subtask gets only the skills listed in `skills` (no keyword hints), to keep its context small.
+* Stopping the parent while it waits stops the subtask too. Closing a tab closes its subtasks; closing a running
+  subtask's tab reports `closed` to the parent. A subtask that ends with `limit`, `error` or `stopped` reports that
+  status and its last message: `continue_subtask {id, message?}` lets it go on in its own chat.
+* Undo: a finished subtask's changes are merged into one undo step; `undo_subtask {id}` reverts all of them.
+* The player can open a subtask's tab to watch it, or send it a message to correct or continue it.
+* After a restart nothing is running: the parent's pending `run_subtask` call counts as not executed, and the plan
+  and the subtask tabs are kept.
+* `llm.subtasks = parallel`: `run_subtask {wait = false}` starts a subtask in the background (it needs an area that
+  does not overlap other running subtasks) and `wait_subtasks {ids?}` collects the reports. Many local endpoints
+  (e.g. ollama) serve one request at a time, so this only helps with providers that run requests in parallel.
+* `/llm task <instructions>` starts a background subtask of the current chat directly (no area); its result is
+  shown like that of any other chat.
 
 ## Game and world notes
 
