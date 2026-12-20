@@ -7,6 +7,9 @@ Chat with an OpenAI-compatible LLM inside Luanti. The model can inspect and buil
 * Chat sessions are tabs (`+` creates a new one). Each tab shows the history, including tool calls and their results.
 * Sessions are stored per player and survive restarts.
 * Requires the `llm` privilege. Build tools respect area protection.
+* The model can ask back (`ask_user`): the run pauses, the question shows in the chat with its suggested answers as
+  buttons, and the next message (a button, the input field or `/llm <answer>`) is the answer; the run then continues.
+  `Dismiss` closes the question without an answer. Open questions stay in the HUD and survive restarts.
 * Running sessions are shown in the HUD (step, current tool, elapsed time), also with the window closed. When a session
   finishes while the window is closed, the result is sent to the chat (and `llm.notify_sound` is played, if set).
 
@@ -138,6 +141,11 @@ Script: `build_script` runs model-written Lua in a sandbox that can only plan no
 `clear`, `line`, `sphere`, `cylinder`) and read the world (`get`, `ground`, `exists`), in coordinates relative to an
 optional `origin`. The plan is written in one undoable step when the script finishes; if it fails, nothing is built.
 Time and memory are limited, but the limits are best effort: a determined script can still stall the server briefly.
+
+Ask: `ask_user {question, options?}` pauses the run until the player answers; the answer is returned as the tool
+result, so the run continues where it stopped. It must be the last tool call of a step (calls after it are not run).
+The system prompt tells the model to ask only when the answer changes what it builds and it cannot find it out itself,
+or before huge or destructive changes.
 
 Undo: `undo` reverts the last build changes of the player. Snapshots are kept in memory (20 steps) and are lost on restart. Node metadata is not restored.
 

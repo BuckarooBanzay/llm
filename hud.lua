@@ -9,17 +9,20 @@ local MAX_REPLY = 120
 local SPINNER = {"|", "/", "-", "\\"}
 
 local COLOR_BUSY = 0xE6DB74
+local COLOR_QUESTION = 0x66D9EF
 local COLORS = {
 	done = 0xA6E22E,
 	error = 0xFF5555,
 	stopped = 0x9A9A9A,
 	limit = 0xFFA040,
+	question = COLOR_QUESTION,
 }
 local LABELS = {
 	done = "done",
 	error = "error",
 	stopped = "stopped",
 	limit = "tool limit reached",
+	question = "asks",
 }
 
 -- playername -> {ids = {hud ids}, lines = {{text, color}}, done = {{s, text, color, label, expires}},
@@ -149,6 +152,12 @@ local function render(name)
 					name = ("%s · %s"):format(shorten(s.title, MAX_TITLE),
 						s.cancel and "stopping" or ("step %d"):format(s.step or 1)),
 				}
+			elseif s.waiting then
+				-- stays until answered or dismissed
+				lines[#lines + 1] = {("? llm: %s · waiting for your answer"):format(shorten(s.title, MAX_TITLE)),
+					COLOR_QUESTION}
+				wanted[#wanted + 1] = {s = s, color = COLOR_QUESTION,
+					name = ("%s · question"):format(shorten(s.title, MAX_TITLE))}
 			end
 		end
 		for _, d in ipairs(e.done) do
@@ -207,6 +216,9 @@ end
 
 -- the text that ended the run: the last reply or error
 local function result_text(s, outcome)
+	if outcome == "question" then
+		return s.waiting and s.waiting.question
+	end
 	for i = #s.messages, 1, -1 do
 		local m = s.messages[i]
 		if outcome == "error" and m.role == "error" then
@@ -229,7 +241,11 @@ local function on_finished(name, s, outcome)
 			table.remove(e.done, i)
 		end
 	end
-	e.done[#e.done + 1] = {s = s, text = text, color = color, label = label, expires = core.get_us_time() + DONE_TIME * 1e6}
+	-- an open question has its own HUD line until it is answered
+	if outcome ~= "question" then
+		e.done[#e.done + 1] = {s = s, text = text, color = color, label = label,
+			expires = core.get_us_time() + DONE_TIME * 1e6}
+	end
 
 	-- the chat window shows the result itself
 	if llm.ui_is_open(name) or not core.get_player_by_name(name) then
@@ -240,7 +256,8 @@ local function on_finished(name, s, outcome)
 	if reply and reply ~= "" then
 		msg = msg .. ": " .. shorten(reply, MAX_REPLY)
 	end
-	core.chat_send_player(name, core.colorize(("#%06X"):format(color), msg) .. " (/llm to open)")
+	local hint = outcome == "question" and " (/llm <answer>, or /llm to open)" or " (/llm to open)"
+	core.chat_send_player(name, core.colorize(("#%06X"):format(color), msg) .. hint)
 	local sound = llm.config().notify_sound
 	if sound ~= "" then
 		core.sound_play(sound, {to_player = name, gain = 0.7}, true)
@@ -265,6 +282,21 @@ core.register_globalstep(function(dtime)
 	for name in pairs(players) do
 		render(name)
 	end
+end)
+
+-- open questions survive a reconnect or restart: show them again
+core.register_on_joinplayer(function(player)
+	local name = player:get_player_name()
+	core.after(1, function()
+		if not core.get_player_by_name(name) or not core.check_player_privs(name, {llm = true}) then return end
+		for _, s in ipairs(session.get_pdata(name).sessions) do
+			if s.waiting then
+				get_entry(name)
+				render(name)
+				return
+			end
+		end
+	end)
 end)
 
 core.register_on_leaveplayer(function(player)

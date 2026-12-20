@@ -8,7 +8,8 @@ llm.session = session
 local players = {} -- playername -> {sessions = {}, current = n, next_id = n}
 
 -- callbacks run whenever a session changes: fn(playername, s, event)
--- event is nil, or {finished = "done" | "error" | "stopped" | "limit"} when the agent loop ends
+-- event is nil, or {finished = "done" | "error" | "stopped" | "limit" | "question"} when the agent loop ends
+-- ("question": paused by ask_user, s.waiting = {call_id, question, options, iteration} until answered)
 local update_callbacks = {}
 
 function llm.register_on_session_update(fn)
@@ -133,8 +134,16 @@ local function system_prompt(playername, reloaded)
 		.. "a light about every 6 nodes.")
 	add_line("- Use 2-3 contrasting materials (foundation, walls, trim/corners); avoid flat featureless walls. "
 		.. "Roofs overhang by 1.")
-	add_line("- Vague requests: choose sensible defaults and build, don't ask. Ask first only before huge "
-		.. "(more than about 10000 nodes) or destructive changes.")
+	if has_tool("ask_user") then
+		add_line("- Vague requests: choose sensible defaults and build. Ask (ask_user) only when the answer changes "
+			.. "what you would build and you cannot find it out yourself (where it goes, style, size), or before "
+			.. "huge (more than about 10000 nodes) or destructive changes. Ask one short question, offer options "
+			.. "and say what you would do by default. At most one question per player message, unless the player "
+			.. "wants to discuss.")
+	else
+		add_line("- Vague requests: choose sensible defaults and build, don't ask. Ask first only before huge "
+			.. "(more than about 10000 nodes) or destructive changes.")
+	end
 
 	add_line("")
 	add_line("# Orientation (use these instead of raw param2)")
@@ -323,7 +332,9 @@ local function request_messages(playername, s)
 			local images = {}
 			local j = i + 1
 			while msgs[j] and msgs[j].role == "tool" do
-				results[msgs[j].tool_call_id] = msgs[j].content
+				-- an ask_user answer carries the player's [context: ...] line like a user message
+				results[msgs[j].tool_call_id] = msgs[j].context
+					and (msgs[j].context .. "\n" .. (msgs[j].content or "")) or msgs[j].content
 				if send_image[msgs[j]] then
 					images[#images + 1] = msgs[j]
 				end
@@ -436,7 +447,21 @@ local function run_tools(playername, s, calls, i, iteration)
 		if s.cancel then
 			return run_tools(playername, s, calls, i, iteration)
 		end
-		local result, failed, image = llm.run_tool(playername, name, tc["function"].arguments, {session = s})
+		local ctx = {session = s}
+		local result, failed, image = llm.run_tool(playername, name, tc["function"].arguments, ctx)
+		if ctx.await and not failed then
+			-- ask_user: the answer becomes this call's result; later calls of the batch are not run
+			for k = i + 1, #calls do
+				add(s, {role = "tool", tool_call_id = calls[k].id, name = calls[k]["function"].name, failed = true,
+					content = "error: not executed: ask_user must be the last tool call"})
+			end
+			s.tool = nil
+			s.last_tool = name
+			s.last_tool_failed = nil
+			s.waiting = {call_id = tc.id, question = ctx.await.question, options = ctx.await.options,
+				iteration = iteration}
+			return finish(playername, s, "waiting for your answer", "question")
+		end
 		if image then
 			-- core.encode_base64 omits the "=" padding, which strict decoders reject
 			image = core.encode_base64(image)
@@ -507,6 +532,9 @@ function session.send(playername, s, text)
 		add(s, {role = "error", content = cfg_err})
 		notify(playername, s)
 		return false, cfg_err
+	end
+	if s.waiting then
+		return session.answer(playername, s, text)
 	end
 	if #s.messages == 0 and s.title:find("^Chat %d+$") then
 		s.title = text:gsub("%s+", " "):sub(1, 24)
@@ -624,7 +652,39 @@ function session.skills_list(playername, s)
 	return table.concat(L, "\n")
 end
 
+-- answer the open ask_user question: the answer is its tool result and the agent loop resumes.
+-- Skills loaded with /llm skills wait for the next real user message.
+function session.answer(playername, s, text)
+	local w = s.waiting
+	s.waiting = nil
+	add(s, {role = "tool", tool_call_id = w.call_id, name = "ask_user", content = text, answer = true,
+		context = player_context(playername)})
+	s.busy = true
+	s.cancel = nil
+	s.started = core.get_us_time()
+	s.tool = nil
+	session.save(playername)
+	step(playername, s, w.iteration + 1)
+	return true
+end
+
+-- close the open question without an answer; the model learns it with the next message
+function session.dismiss(playername, s)
+	local w = s.waiting
+	if not w then return end
+	s.waiting = nil
+	add(s, {role = "tool", tool_call_id = w.call_id, name = "ask_user", failed = true,
+		content = "the player dismissed the question without answering"})
+	add(s, {role = "info", content = "question dismissed"})
+	s.status = ""
+	session.save(playername)
+	notify(playername, s)
+end
+
 function session.stop(playername, s)
+	if s.waiting then
+		return session.dismiss(playername, s)
+	end
 	if s.busy then
 		s.cancel = true
 		s.status = "stopping…"

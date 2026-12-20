@@ -78,12 +78,27 @@ local function render_message(m)
 			plain[#plain + 1] = "Assistant: " .. text
 		end
 		for _, tc in ipairs(m.tool_calls or {}) do
-			local args = spaced_json(shorten(tc["function"].arguments, 240))
-			parts[#parts + 1] = "<style color=#e6db74>→ <b>" .. ht(tc["function"].name) .. "</b></style> "
-				.. "<style color=#c8c0a0>" .. ht(args) .. "</style>"
-			plain[#plain + 1] = "→ " .. tc["function"].name .. " " .. args
+			local q = tc["function"].name == "ask_user" and llm.json.decode(tc["function"].arguments)
+			if type(q) == "table" and type(q.question) == "string" then
+				local text = q.question:trim()
+				if type(q.options) == "table" and #q.options > 0 then
+					local opts = {}
+					for _, o in ipairs(q.options) do opts[#opts + 1] = tostring(o) end
+					text = text .. "\n(" .. table.concat(opts, " / ") .. ")"
+				end
+				parts[#parts + 1] = "<b><style color=#66d9ef>Assistant asks:</style></b> " .. ht(text, true)
+				plain[#plain + 1] = "Assistant asks: " .. text
+			else
+				local args = spaced_json(shorten(tc["function"].arguments, 240))
+				parts[#parts + 1] = "<style color=#e6db74>→ <b>" .. ht(tc["function"].name) .. "</b></style> "
+					.. "<style color=#c8c0a0>" .. ht(args) .. "</style>"
+				plain[#plain + 1] = "→ " .. tc["function"].name .. " " .. args
+			end
 		end
 		return table.concat(parts, "\n"), table.concat(plain, "\n")
+	elseif m.role == "tool" and m.answer then
+		local text = m.content or ""
+		return "<b><style color=#7fd4ff>You:</style></b> " .. ht(text), "You: " .. text
 	elseif m.role == "tool" then
 		local text = spaced_json(shorten(m.content, 300):gsub("\n", " "))
 		local color = m.failed and "#ff7070" or "#9a9a9a"
@@ -120,6 +135,9 @@ local function formspec(name)
 	fs[#fs + 1] = "button[5.4,0.35;1.8,0.7;rename;Rename]"
 	if s.busy then
 		fs[#fs + 1] = "button[11.4,0.35;2,0.7;stop;Stop]"
+	elseif s.waiting then
+		fs[#fs + 1] = "button[11.4,0.35;2,0.7;stop;Dismiss]"
+		fs[#fs + 1] = "tooltip[stop;Close the question without answering]"
 	end
 	fs[#fs + 1] = "button[13.5,0.35;2,0.7;clear;Clear]"
 	fs[#fs + 1] = "button[15.6,0.35;2.1,0.7;close_session;Close]"
@@ -166,8 +184,20 @@ local function formspec(name)
 	-- status + input
 	local status = s.status or ""
 	if s.busy and status == "" then status = "working…" end
-	local color = status == "error" and "#ff5555" or "#e6db74"
-	fs[#fs + 1] = ("label[0.3,11.65;%s]"):format(core.colorize(color, esc(status)))
+	local options = s.waiting and s.waiting.options
+	if options then
+		-- answers offered by ask_user, as buttons in place of the status line
+		local gap = 0.15
+		local bw = math.min(5, (W - 0.6 - gap * (#options - 1)) / #options)
+		for i, o in ipairs(options) do
+			fs[#fs + 1] = ("button[%f,11.35;%f,0.55;%s;%s]"):format(0.3 + (i - 1) * (bw + gap), bw, "opt" .. i,
+				esc(o))
+		end
+	else
+		if s.waiting then status = "waiting for your answer" end
+		local color = status == "error" and "#ff5555" or (s.waiting and "#66d9ef" or "#e6db74")
+		fs[#fs + 1] = ("label[0.3,11.65;%s]"):format(core.colorize(color, esc(status)))
+	end
 	fs[#fs + 1] = "field[0.3,12;14.9,0.8;input;;]"
 	fs[#fs + 1] = "field_close_on_enter[input;false]"
 	fs[#fs + 1] = ("button[15.4,12;2.3,0.8;send;%s]"):format(s.busy and "Busy…" or "Send")
@@ -214,9 +244,17 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 
 	local s, pdata = session.current(name)
 
+	-- an ask_user option button: its text is the answer
+	local option
+	if s.waiting and s.waiting.options then
+		for i, o in ipairs(s.waiting.options) do
+			if fields["opt" .. i] then option = o end
+		end
+	end
+
 	-- scrollbar movement: remember position, no redraw
 	if fields.hist and not (fields.send or fields.key_enter_field or fields.rename or fields.clear
-			or fields.close_session or fields.stop) then
+			or fields.close_session or fields.stop or option) then
 		local value = tonumber(fields.hist:match(":(%d+)"))
 		local tab = tonumber(fields.tabs)
 		if value and (not tab or tab == pdata.current) then
@@ -239,7 +277,10 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 		return true
 	end
 
-	if fields.send or fields.key_enter_field == "input" then
+	if option then
+		st.follow = true
+		session.send(name, s, option)
+	elseif fields.send or fields.key_enter_field == "input" then
 		local text = fields.input or ""
 		if text:trim() ~= "" then
 			st.follow = true
@@ -259,6 +300,7 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 	elseif fields.clear then
 		if not s.busy then
 			s.messages = {}
+			s.waiting = nil
 			s.status = ""
 			session.save(name)
 		end
