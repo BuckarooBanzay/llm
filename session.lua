@@ -83,8 +83,9 @@ end
 
 -- The system prompt is kept stable (no player position etc.) so providers with prompt caching can reuse
 -- the request prefix; changing state goes into the [context: ...] line of each user message instead.
+-- The chat's starting point (s.origin) is fixed for the whole chat, so it does not break caching between turns.
 -- reloaded: names of loaded skills whose text was trimmed from the history (added at the end)
-local function system_prompt(playername, reloaded)
+local function system_prompt(playername, s, reloaded)
 	local cfg = llm.config()
 	local game = core.get_game_info and core.get_game_info()
 	local game_name = game and (game.title or game.id) or "unknown"
@@ -95,7 +96,7 @@ local function system_prompt(playername, reloaded)
 	end
 
 	local L = {}
-	local function add_line(s) L[#L + 1] = s end
+	local function add_line(text) L[#L + 1] = text end
 
 	add_line("You are a building assistant inside the voxel game Luanti (formerly Minetest), talking to the player '"
 		.. playername .. "' in a small in-game chat window. Game: " .. game_name .. ".")
@@ -225,6 +226,20 @@ local function system_prompt(playername, reloaded)
 		end
 	end
 
+	local origin = s.origin
+	if origin and origin.pos then
+		add_line("")
+		add_line("# Starting point")
+		local line = ("The player started this chat at %s, facing %s"):format(
+			core.pos_to_string(origin.pos), origin.facing or "unknown")
+		if origin.surface then
+			line = line .. (", the highest solid node in that column was %s at y=%d"):format(
+				origin.surface.name, origin.surface.y)
+		end
+		add_line(line .. ". 'Here' in early messages means this spot; it may be out of date once you have built "
+			.. "something.")
+	end
+
 	add_line("")
 	add_line("# Replies")
 	add_line("Plain text, 1-3 short sentences: say what you built and where (coordinates). No long lists. "
@@ -253,6 +268,22 @@ local function player_context(playername, hints)
 	end
 	if #parts == 0 then return nil end
 	return "[context: " .. table.concat(parts, ", ") .. "]"
+end
+
+-- where the player is when a chat starts (s.origin): position, facing and the surface in their column
+local function chat_origin(playername)
+	local player = core.get_player_by_name(playername)
+	if not player then return nil end
+	local pos = vector.round(player:get_pos())
+	local origin = {pos = pos, facing = util.cardinal(player:get_look_dir())}
+	local surface_tool = llm.tools.get_surface_height
+	if surface_tool then
+		local ok, info = pcall(surface_tool.func, playername, {x = pos.x, z = pos.z})
+		if ok and type(info) == "table" and info.y and info.name then
+			origin.surface = {y = info.y, name = info.name}
+		end
+	end
+	return origin
 end
 
 -- skills whose text is part of the given messages (load_skill results, skills attached to user messages)
@@ -316,7 +347,7 @@ local function request_messages(playername, s)
 		table.sort(reloaded)
 	end
 
-	local out = {{role = "system", content = system_prompt(playername, reloaded)}}
+	local out = {{role = "system", content = system_prompt(playername, s, reloaded)}}
 	local i = start
 	while i <= #msgs do
 		local m = msgs[i]
@@ -538,6 +569,9 @@ function session.send(playername, s, text)
 	end
 	if #s.messages == 0 and s.title:find("^Chat %d+$") then
 		s.title = text:gsub("%s+", " "):sub(1, 24)
+	end
+	if #s.messages == 0 and not s.origin then
+		s.origin = chat_origin(playername)
 	end
 	-- skills whose keywords occur in the message: hinted at or attached (llm.skill_mode)
 	local mode = llm.config().skill_mode
