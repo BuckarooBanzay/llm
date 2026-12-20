@@ -257,6 +257,8 @@ local function orientations(name)
 	local specs = {}
 	if WM_TYPES[p] and not rotation.yaw_offset(name) then
 		for _, d in ipairs({"down", "up", "north", "south", "east", "west"}) do specs[#specs + 1] = {attach = d} end
+	elseif FACEDIR_TYPES[p] and def.on_place == core.rotate_node and rotation.thin_axis(name) then
+		specs = {{along = "x"}, {along = "z"}}
 	elseif FACEDIR_TYPES[p] and def.on_place == core.rotate_node then
 		for _, a in ipairs({"y", "x", "z"}) do specs[#specs + 1] = {axis = a} end
 	elseif FACEDIR_TYPES[p] or DIR4_TYPES[p] or WM_TYPES[p] then

@@ -20,8 +20,8 @@ requires: scifi_nodes
 ## Windows
 - Strong windows (thin glass in a metal frame with a sill): scifi_nodes:windowstraight (black frame:
   windowstraight2), windowcorner / windowcorner2 = the end piece with a frame post, windowpanel = glass
-  only (rows above the sill). Their facing does NOT point out of the wall: use window_run below, which
-  sets them along the wall.
+  only (rows above the sill). Set them with {along="x"|"z"} = the wall's axis, or use window_run below,
+  which also turns the end posts outward.
 - Flat panes: scifi_nodes:<octbl|octgrn|octppl|octrng|octwht|glass>_pane, also _pane_double (2 high, one
   node, keep the node above free) and _pane_offset (sits on the border to the next node);
   {along="x"|"z"} = the wall's axis. scifi_nodes:pplwndw is a purple window pane, same rule.
@@ -76,9 +76,9 @@ function window_run(x1, z1, x2, z2, y1, y2, black)
 	if x1 > x2 then x1, x2 = x2, x1 end
 	if z1 > z2 then z1, z2 = z2, z1 end
 	local n = alongx and (x2 - x1) or (z2 - z1)
-	-- param2 1/3 turn the glass to run along x; posts face out of each end of the line
-	local p2, first, last = 0, 2, 0
-	if alongx then p2, first, last = 1, 3, 1 end
+	-- the post of a windowcorner is on its back side: turn it to the outer end of the line
+	local p2, first, last = {along = "z"}, 2, 0
+	if alongx then p2, first, last = {along = "x"}, 3, 1 end
 	for y = y1, y2 do
 		for i = 0, n do
 			local x, z = x1, z1

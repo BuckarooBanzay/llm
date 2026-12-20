@@ -97,7 +97,8 @@ local function is_slab(name, def)
 	return (groups(def).slab or 0) > 0 or name:find(":slab_", 1, true) ~= nil
 end
 
--- thin nodes that run along x at rotation 0: fence gates, flat panes, thin fixed nodeboxes
+-- thin nodes: fence gates, flat panes, thin fixed nodeboxes. Returns the axis the node runs along at
+-- rotation 0 ("x" or "z"), or false.
 local thin_cache = {}
 local function is_thin(name, def)
 	if not def or not KIND[def.paramtype2] or KIND[def.paramtype2] == "wallmounted" then return false end
@@ -105,23 +106,54 @@ local function is_thin(name, def)
 	if c ~= nil then return c end
 	local g = groups(def)
 	if (g.fence_gate or 0) > 0 or (g.pane or 0) > 0 then
-		c = true
+		c = "x"
 	else
 		-- shape: the nodebox, else the selection or collision box (meshes like the minetest_game gates)
 		local box = def.drawtype == "nodebox" and def.node_box or def.selection_box or def.collision_box
 		local boxes = type(box) == "table" and box.type == "fixed" and type(box.fixed) == "table" and box.fixed or {}
 		if type(boxes[1]) ~= "table" then boxes = {boxes} end
 		local x1, x2, z1, z2 = math.huge, -math.huge, math.huge, -math.huge
+		-- a centred, full-height glass panel spanning the node along x or z (windows with a sill or posts)
+		local panel
 		for _, b in ipairs(boxes) do
 			if type(b) == "table" and #b >= 6 then
-				x1, x2 = math.min(x1, b[1], b[4]), math.max(x2, b[1], b[4])
-				z1, z2 = math.min(z1, b[3], b[6]), math.max(z2, b[3], b[6])
+				local bx1, bx2 = math.min(b[1], b[4]), math.max(b[1], b[4])
+				local by1, by2 = math.min(b[2], b[5]), math.max(b[2], b[5])
+				local bz1, bz2 = math.min(b[3], b[6]), math.max(b[3], b[6])
+				x1, x2 = math.min(x1, bx1), math.max(x2, bx2)
+				z1, z2 = math.min(z1, bz1), math.max(z2, bz2)
+				if by2 - by1 >= 0.99 then
+					if bx2 - bx1 >= 0.99 and bz2 - bz1 <= 0.125 and math.abs(bz1 + bz2) <= 0.25 then
+						panel = panel or "x"
+					elseif bz2 - bz1 >= 0.99 and bx2 - bx1 <= 0.125 and math.abs(bx1 + bx2) <= 0.25 then
+						panel = panel or "z"
+					end
+				end
 			end
 		end
-		c = x1 <= x2 and x2 - x1 >= 0.99 and z2 - z1 <= 0.5
+		if x1 > x2 then
+			c = false
+		elseif x2 - x1 >= 0.99 and z2 - z1 <= 0.5 then
+			c = "x"
+		elseif panel == "x" and z2 - z1 <= 0.65 or panel == "z" and x2 - x1 <= 0.65 then
+			c = panel
+		else
+			c = false
+		end
 	end
 	thin_cache[name] = c
 	return c
+end
+
+-- axis ("x"/"z") a thin node (pane, fence gate, window) runs along at rotation 0, or false
+function rotation.thin_axis(name)
+	return is_thin(name, core.registered_nodes[name])
+end
+
+-- the axis a thin node runs along at rotation rot
+local function thin_along(base, rot)
+	if rot % 2 == 0 then return base end
+	return base == "x" and "z" or "x"
 end
 
 -- Wallmounted furniture that its mod turns like a facedir node after placing it (homedecor sofas, chairs,
@@ -279,14 +311,15 @@ local function facedir_rot(name, def, kind, spec)
 	end
 
 	if spec.along ~= nil then
-		if not is_thin(name, def) then
+		local base = is_thin(name, def)
+		if not base then
 			util.fail("'along' only applies to fence gates and flat panes; for '%s' use %s", name,
 				is_stair(name, def) and "climbs" or "facing")
 		end
 		if spec.upside_down == true then util.fail("upside_down cannot be combined with along") end
 		local a = type(spec.along) == "string" and spec.along:lower():trim() or ""
 		if a == "east" or a == "west" then a = "x" elseif a == "north" or a == "south" then a = "z" end
-		if a == "x" then return 0 elseif a == "z" then return 1 end
+		if a == "x" or a == "z" then return a == base and 0 or 1 end
 		util.fail("'along' must be x (east-west) or z (north-south)")
 	end
 
@@ -528,15 +561,17 @@ function rotation.describe(name, param2)
 	end
 	local function horizontal(r, upside_down)
 		local facing = dir_name(vector.multiply(core.facedir_to_dir(r), -1))
-		if is_thin(name, def) and not upside_down then
-			return {along = r % 2 == 0 and "x" or "z", facing = facing}
+		local base = is_thin(name, def)
+		if base and not upside_down then
+			return {along = thin_along(base, r), facing = facing}
 		end
 		local res = {facing = facing, upside_down = upside_down or nil}
 		if is_stair(name, def) then res.climbs = opposite(facing) end
 		return res
 	end
-	-- logs/pillars (placed with core.rotate_node) only care about the axis
-	if kind == "facedir" and def.on_place == core.rotate_node then
+	-- logs/pillars (placed with core.rotate_node) only care about the axis; thin windows placed the same
+	-- way are panes
+	if kind == "facedir" and def.on_place == core.rotate_node and not (is_thin(name, def) and rot < 4) then
 		if rot < 4 or (rot >= 20 and rot < 24) then return {axis = "y"} end
 		if rot < 12 then return {axis = "z"} end
 		if rot < 20 then return {axis = "x"} end
