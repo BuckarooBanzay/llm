@@ -103,7 +103,8 @@ local function system_prompt(playername, s, reloaded)
 
 	add_line("")
 	add_line("# World")
-	add_line("- x = east, z = north (negative z = south), y = up. Nodes are 1x1x1 cubes at integer coordinates.")
+	add_line("- x = east, z = north, y = up: a larger z is further north (z=250 is north of z=249), a smaller z "
+		.. "further south, a larger x further east. Nodes are 1x1x1 cubes at integer coordinates.")
 	add_line("- A player's position is their feet; the ground they stand on is at y - 1.")
 	add_line("- Area corners (pos1/pos2) are inclusive. At most " .. cfg.max_volume
 		.. " nodes per build call: split larger jobs or use build_script.")
@@ -148,7 +149,15 @@ local function system_prompt(playername, s, reloaded)
 
 	add_line("")
 	add_line("# Orientation (use these instead of raw param2)")
-	add_line("- stairs: climbs = the direction you walk going up (+ upside_down)")
+	add_line("- stairs: climbs = the direction you walk going up (+ upside_down). A step up onto a floor or "
+		.. "terrace goes just outside its edge, in the same y layer as the floor nodes, climbing toward the floor "
+		.. "(floor nodes at y=4 on z=249, step at y=4 on z=250: the floor is south of it, climbs=\"south\").")
+	add_line("- furniture: facing = the side its front (seat, doors, screen) faces. Chairs face their table: a "
+		.. "chair north of a table faces south, one east of it faces west. Sofas and benches against a wall face "
+		.. "away from it.")
+	add_line("- footprint (get_node_def): nodes whose shape reaches into neighbours (benches 2 long, standing lamps "
+		.. "2 high) are still one node: set them at their own position and keep the footprint cells free. Only "
+		.. "doors, beds and other items with separate parts need place_item; set/set_nodes refuse them.")
 	add_line("- fence gates, panes: along = x or z (the line they run along)")
 	add_line("- torches, signs, ladders: attach = direction of the solid node they hang on (down = floor; wall and "
 		.. "ceiling torch nodes are picked for you)")

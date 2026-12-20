@@ -22,8 +22,13 @@ which orientation an item takes and whether it is several nodes (then place_item
 - Lights: about every 6 nodes, wall or ceiling mounted, not blocking the walkway.
 
 ## Placing
-- Single-node furniture: set_nodes with facing (one call per room). Multi-node items (beds, some tables
-  and sofas, tall lamps): place_item, which refuses parts.
+- Furniture: set_nodes with facing (one call per room); facing = the side its front faces. A chair at
+  z=244 next to a table at z=245 (north of it) faces north; one at x=506 next to a table at x=505 faces west.
+- A footprint in get_node_def (benches 2 long, standing lamps 2 high) does not make an item multi-node: set
+  it at its own position and keep the footprint cells free (nothing else there, not even a plant pot).
+- Only items with separate parts (beds, doors) need place_item; set_nodes refuses them with a message.
+- Outdoor terraces and raised floors: a step up goes just outside the edge, in the floor's y layer, with
+  climbs toward the floor.
 - Never overwrite walls, the door or windows; place on the floor level + 1.
 
 ## Check

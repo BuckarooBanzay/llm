@@ -128,8 +128,8 @@ llm.register_tool("get_node", {
 llm.register_tool("get_area", {
 	description = "Read all nodes in a box (max " .. MAX_AREA .. " nodes). Returns a palette (oriented nodes get one "
 		.. "entry per orientation, e.g. 'stairs:stair_wood climbs=north') and, per y layer, "
-		.. "one row per z from minp.z to maxp.z, labelled 'z=<value>:'; each row lists x from minp.x to maxp.x "
-		.. "as run-length 'paletteIndex*count' entries separated by spaces.",
+		.. "one row per z from minp.z (south edge) to maxp.z (north edge), labelled 'z=<value>:'; "
+		.. "each row lists x from minp.x to maxp.x as run-length 'paletteIndex*count' entries separated by spaces.",
 	parameters = {
 		type = "object",
 		properties = {pos1 = S.pos("corner 1"), pos2 = S.pos("corner 2")},
@@ -188,7 +188,9 @@ llm.register_tool("get_area", {
 					end
 				end
 				runs[#runs + 1] = last .. "*" .. count
-				rows[#rows + 1] = "z=" .. z .. ": " .. table.concat(runs, " ")
+				local side = z == minp.z and z ~= maxp.z and " (south edge)"
+					or z == maxp.z and z ~= minp.z and " (north edge)" or ""
+				rows[#rows + 1] = "z=" .. z .. side .. ": " .. table.concat(runs, " ")
 			end
 			layers[#layers + 1] = {y = y, rows = rows}
 		end
@@ -254,7 +256,10 @@ llm.register_tool("get_surface_height", {
 llm.register_tool("get_heightmap", {
 	description = "Terrain overview: for every x,z column in the rectangle (max " .. MAX_HEIGHTMAP .. "x"
 		.. MAX_HEIGHTMAP .. ") the y of the highest solid or liquid node and its palette index. "
-		.. "Rows go from z1 to z2 (min to max), columns x min to max. '-' = nothing found.",
+		.. "One row per z, labelled 'z=<value>:', from the south edge (lowest z) to the north edge (highest z). "
+		.. "Each row lists runs of equal columns with their x range: 'x500-503:4/0' = columns x=500 to 503 "
+		.. "have their top node at y=4, palette entry 0; 'x504:-' = nothing found. Build on top at y+1. "
+		.. "y_lowest/y_highest give the range of the whole rectangle.",
 	parameters = {
 		type = "object",
 		properties = {
@@ -280,11 +285,20 @@ llm.register_tool("get_heightmap", {
 		local data = manip:get_data()
 
 		local palette, index = {}, {}
-		local heights, nodes = {}, {}
+		local rows, lowest, highest = {}, nil, nil
 		for z = z1, z2 do
-			local hrow, nrow = {}, {}
+			-- runs of columns with the same top y and node, written with their x range
+			local runs = {}
+			local run_x, run_key
+			local function flush(last_x)
+				if run_key then
+					local xs = run_x == last_x and ("x" .. run_x) or ("x" .. run_x .. "-" .. last_x)
+					runs[#runs + 1] = xs .. ":" .. run_key
+				end
+			end
 			for x = x1, x2 do
 				local y, name = column_top(data, area, x, z, ymin, ymax)
+				local key = "-"
 				if y then
 					local i = index[name]
 					if not i then
@@ -292,17 +306,21 @@ llm.register_tool("get_heightmap", {
 						i = #palette - 1
 						index[name] = i
 					end
-					hrow[#hrow + 1] = tostring(y)
-					nrow[#nrow + 1] = tostring(i)
-				else
-					hrow[#hrow + 1] = "-"
-					nrow[#nrow + 1] = "-"
+					key = y .. "/" .. i
+					if not lowest or y < lowest then lowest = y end
+					if not highest or y > highest then highest = y end
+				end
+				if key ~= run_key then
+					flush(x - 1)
+					run_x, run_key = x, key
 				end
 			end
-			heights[#heights + 1] = table.concat(hrow, " ")
-			nodes[#nodes + 1] = table.concat(nrow, " ")
+			flush(x2)
+			local side = z == z1 and z ~= z2 and " (south edge)" or z == z2 and z ~= z1 and " (north edge)" or ""
+			rows[#rows + 1] = "z=" .. z .. side .. ": " .. table.concat(runs, " ")
 		end
-		return {x1 = x1, z1 = z1, x2 = x2, z2 = z2, palette = palette, heights = heights, nodes = nodes}
+		return {x1 = x1, z1 = z1, x2 = x2, z2 = z2, y_lowest = lowest, y_highest = highest, palette = palette,
+			rows = rows}
 	end,
 })
 
