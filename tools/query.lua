@@ -2,7 +2,7 @@
 local util = llm.util
 local S = llm.schema
 
-local MAX_AREA = 4096
+local MAX_AREA = 16384
 local MAX_HEIGHTMAP = 64
 
 local function node_info(pos)

@@ -141,6 +141,7 @@ local function ortho_view(view, minp, maxp)
 			axes = ("looking down, north up. columns: x=%d (left) .. x=%d (right); rows: z=%d (top) .. z=%d (bottom)")
 				:format(minp.x, maxp.x, maxp.z, minp.z),
 			row_label = function(r) return "z=" .. (maxp.z - r) end,
+			col_axis = "x", col = function(c) return minp.x + c end,
 		}
 	end
 	local rows = sy
@@ -152,6 +153,7 @@ local function ortho_view(view, minp, maxp)
 			axes = ("from the south looking north. columns: x=%d (left) .. x=%d (right); rows: y=%d (top) .. y=%d")
 				:format(minp.x, maxp.x, maxp.y, minp.y),
 			row_label = row_label,
+			col_axis = "x", col = function(c) return minp.x + c end,
 		}
 	elseif view == "north" then
 		return {
@@ -160,6 +162,7 @@ local function ortho_view(view, minp, maxp)
 			axes = ("from the north looking south. columns: x=%d (left) .. x=%d (right); rows: y=%d (top) .. y=%d")
 				:format(maxp.x, minp.x, maxp.y, minp.y),
 			row_label = row_label,
+			col_axis = "x", col = function(c) return maxp.x - c end,
 		}
 	elseif view == "east" then
 		return {
@@ -168,6 +171,7 @@ local function ortho_view(view, minp, maxp)
 			axes = ("from the east looking west. columns: z=%d (left) .. z=%d (right); rows: y=%d (top) .. y=%d")
 				:format(minp.z, maxp.z, maxp.y, minp.y),
 			row_label = row_label,
+			col_axis = "z", col = function(c) return minp.z + c end,
 		}
 	elseif view == "west" then
 		return {
@@ -176,6 +180,7 @@ local function ortho_view(view, minp, maxp)
 			axes = ("from the west looking east. columns: z=%d (left) .. z=%d (right); rows: y=%d (top) .. y=%d")
 				:format(maxp.z, minp.z, maxp.y, minp.y),
 			row_label = row_label,
+			col_axis = "z", col = function(c) return maxp.z - c end,
 		}
 	end
 end
@@ -207,13 +212,37 @@ local function render_text(v, get)
 		return ch
 	end
 
+	-- columns in groups of 5 that start at coordinates divisible by 5 (counting up) or ending in 4/9
+	-- (counting down), so a column's coordinate is its group's label plus or minus its place in the group
+	local ascending = v.cols < 2 or v.col(1) > v.col(0)
+	local group_start = {}
+	for c = 0, v.cols - 1 do
+		group_start[c] = c == 0 or v.col(c) % 5 == (ascending and 0 or 4)
+	end
+
 	local dx, dy, dz = v.step[1], v.step[2], v.step[3]
 	local lines = {}
-	local label_w = 0
+	local label_w = #v.col_axis + 1
 	for r = 0, v.rows - 1 do label_w = math.max(label_w, #v.row_label(r)) end
+
+	-- header: each group's first coordinate above it (left out where it does not fit a short first group)
+	local header = {v.col_axis .. "=" .. (" "):rep(label_w - #v.col_axis - 1)}
+	local c = 0
+	while c < v.cols do
+		local width = 1
+		while c + width < v.cols and not group_start[c + width] do width = width + 1 end
+		local text = tostring(v.col(c))
+		local last = c + width >= v.cols
+		if #text > width and not last then text = "" end
+		header[#header + 1] = " " .. text .. (" "):rep(math.max(0, width - #text))
+		c = c + width
+	end
+	lines[1] = table.concat(header):gsub("%s+$", "")
+
 	for r = 0, v.rows - 1 do
 		local row = {}
 		for c = 0, v.cols - 1 do
+			if c > 0 and group_start[c] then row[#row + 1] = " " end
 			local x, y, z = v.start(c, r)
 			local ch = "."
 			for _ = 1, v.depth do
@@ -231,7 +260,9 @@ local function render_text(v, get)
 	end
 	return {
 		view = v.axes .. ". '.' = empty (air) all the way through, otherwise the nearest node. Oriented nodes "
-			.. "get one character per orientation (see legend).",
+			.. "get one character per orientation (see legend). Columns come in groups of up to 5 separated by "
+			.. "spaces; the first line gives each group's first " .. v.col_axis .. " (the next columns count "
+			.. (ascending and "up" or "down") .. " from it).",
 		legend = legend,
 		grid = table.concat(lines, "\n"),
 	}
