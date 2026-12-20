@@ -18,8 +18,22 @@ llm.place = place
 --   parts[node] = item to place instead (nil value text = no single item known)
 --   multi[node] = true for nodes that are a whole item but place more nodes (beds:bed_bottom)
 --   items[item] = "door" | "bed": the whole items of the parts above
---   floor_doors[node] = true for door nodes whose on_place puts the door at pointed_thing.above
+--   floor_doors[node] = true for nodes whose on_place puts them at pointed_thing.above and checks the
+--     space above that (node doors, elevator cabins): placed pointing at the node below the position
 local parts, multi, items, floor_doors
+
+-- nodes that only work when placed through their item: their after_place_node sets them up (the elevator
+-- motor registers its shaft, a cabin writes the placeholder above itself and connects to the motor).
+-- Placed directly they would stay dead. kind: "other"; floor = placed like floor_doors.
+local SETUP_ITEMS = {
+	["elevator:motor"] = {},
+	["elevator:elevator_off"] = {floor = true},
+}
+-- states and parts only that code writes: node -> item to place instead (false: none)
+local SETUP_PARTS = {
+	["elevator:elevator_on"] = "elevator:elevator_off",
+	["elevator:placeholder"] = false,
+}
 
 -- door nodes that are their own item and whose on_place writes an upper "<name>_top" node, like the
 -- sliding doors of scifi_nodes (<color>_door_closed + _closed_top, opened: _door_opened + _opened_top)
@@ -72,6 +86,17 @@ local function classify()
 	end
 	-- the invisible upper half of minetest_game doors
 	if core.registered_nodes["doors:hidden"] then parts["doors:hidden"] = false end
+	for name, opts in pairs(SETUP_ITEMS) do
+		if core.registered_nodes[name] then
+			multi[name] = true
+			items[name] = items[name] or "other"
+			if opts.floor then floor_doors[name] = true end
+		end
+	end
+	for name, item in pairs(SETUP_PARTS) do
+		name = core.registered_aliases[name] or name
+		if core.registered_nodes[name] and not multi[name] then parts[name] = item end
+	end
 end
 
 -- items that must be placed with place_item: {item name = "door" | "bed" | "other"}
@@ -140,8 +165,11 @@ end
 
 -- proxy of the player ObjectRef with an overridden look direction; methods called on it run on the real
 -- player, so everything but the look direction (and sneak) behaves like the player placing it
-local function make_placer(player, look)
+local function make_placer(player, look, stand)
 	local overrides = {
+		-- where it stands: core.item_place_node turns facedir nodes by the direction from the placer's
+		-- position to the node, so it must agree with the look direction
+		get_pos = function() return vector.copy(stand) end,
 		get_look_dir = function() return vector.copy(look) end,
 		get_look_horizontal = function() return core.dir_to_yaw(look) end,
 		get_look_vertical = function()
@@ -205,7 +233,7 @@ local function place_one(playername, player, entry, pos, name, def, facing, colo
 	end
 
 	local to_front = rotation.DIRS[facing]
-	local placer = make_placer(player, vector.multiply(to_front, -1))
+	local placer = make_placer(player, vector.multiply(to_front, -1), vector.add(pos, vector.multiply(to_front, 2)))
 	-- point at the free position itself (it is buildable_to, so the item goes there), from the facing
 	-- side: wall-mounted nodes then hang on the side opposite of facing
 	local pointed = {type = "node", under = vector.copy(pos), above = vector.add(pos, to_front)}

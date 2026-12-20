@@ -105,11 +105,15 @@ that include a door. Map colors are included when `isogen` is installed. The `ro
 stairs for materials outside the `stairs:` naming scheme.
 
 Multi-node items: `place_item` places doors, beds and similar items through their own `on_place`, with a proxy of the
-player whose look direction follows `facing` (the side a player stands on to place it: for doors the side you walk in
-from, for beds the foot end). All parts, variants (double door wings) and metadata (door state, owner) are set by the
+player whose look direction and position follow `facing` (the side a player stands on to place it: for doors the side
+you walk in from, for beds the foot end; the proxy stands 2 nodes out on that side, so facedir nodes the engine turns
+by the placer's position agree). All parts, variants (double door wings) and metadata (door state, owner) are set by the
 item's mod, and the result is undoable. `set_node` and `set_nodes` hand such items (e.g. `doors:door_wood`,
 `beds:bed`) to `place_item` automatically. Door nodes that are their own item and write a `<name>_top` node in their
-`on_place` (the sliding doors of scifi_nodes) count as such items too; their `_top` and `_opened` nodes are parts. The other build tools and `build_script` refuse them, and refuse their
+`on_place` (the sliding doors of scifi_nodes) count as such items too; their `_top` and `_opened` nodes are parts. So
+do nodes that only work when their `after_place_node` runs: the elevator mod's motor and cabin (`elevator:motor`,
+`elevator:elevator_off`; `elevator:elevator_on` and the placeholder are parts). The other build tools and
+`build_script` refuse them, and refuse their
 parts (`doors:door_wood_a`, `doors:hidden`, `beds:bed_top`) with a pointer to the item to place instead. In
 `build_script`, `place(x, y, z, item, facing)` plans such an item; it is placed after all nodes are written, in the
 same undo step. When a build overwrites one half of a door or bed (VoxelManip writes run no `on_destruct`), the half
@@ -223,8 +227,9 @@ Skills are short guides for one kind of build. Built in: `house`, `tower`, `brid
 `terrain` (levelling, ponds, hills, gardens), `interior` (furnishing rooms), `mesecons` (circuits; only with
 mesecons installed), `scifi` (sliding doors, windows and lights of scifi_nodes; only with scifi_nodes installed),
 `factory_bridges` (steel catwalks, stairs, caged ladders and trapdoors; only with factory_bridges installed),
-`moreblocks` (slope roofs with hips and valleys, trim; only with moreblocks installed) and `unifieddyes` (colored
-furniture and blocks; only with unifieddyes installed). The system prompt lists only their names
+`moreblocks` (slope roofs with hips and valleys, trim; only with moreblocks installed), `unifieddyes` (colored
+furniture and blocks; only with unifieddyes installed) and `elevator` (elevators between floors; only with the elevator
+mod installed). The system prompt lists only their names
 and descriptions, so it stays the same and cacheable; the model reads a skill's text with the `load_skill` tool when a
 task matches. A skill stays loaded for the whole chat: when the history is trimmed (`llm.max_history`), skills loaded
 in the dropped messages are added to the system prompt instead.
@@ -272,7 +277,7 @@ are listed at the end of the skill text, so the model knows their arguments. The
 `foundation` and `windows` (house), `wall_stair`, `battlements` and `round_battlements` (tower), `road` and
 `bridge` (bridge_road), `flatten`, `pond` and `scatter` (terrain), `scifi_door`, `window_run` and
 `ceiling_lights` (scifi), `steel_deck`, `catwalk`, `steel_railing`, `steel_stairs`, `steel_ladder` and `support`
-(factory_bridges) and `mb_shape`, `slope_roof` and `hip_roof` (moreblocks):
+(factory_bridges), `mb_shape`, `slope_roof` and `hip_roof` (moreblocks) and `elevator` (elevator):
 
 ````markdown
 ```lua helpers
