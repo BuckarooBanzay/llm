@@ -39,6 +39,11 @@ function session.new(playername, pdata, parent)
 		messages = {},
 		skills = {}, -- names of the skills loaded in this chat -> true
 	}
+	-- skills turned off: a subtask keeps its parent's, a new chat starts with the player's defaults
+	local off = parent and parent.skills_off or pdata.skills_off_default
+	if off and next(off) then
+		s.skills_off = table.copy(off)
+	end
 	pdata.next_id = pdata.next_id + 1
 	local at = parent and table.indexof(pdata.sessions, parent) or -1
 	if at > 0 then
@@ -243,7 +248,7 @@ local function system_prompt(playername, s, reloaded, hidden)
 		for _, e in ipairs(extras) do add_line(e) end
 	end
 
-	local skills = has_tool("load_skill") and llm.list_skills(playername) or {}
+	local skills = has_tool("load_skill") and llm.list_skills(playername, s) or {}
 	if #skills > 0 then
 		add_line("")
 		add_line("# Skills")
@@ -848,7 +853,7 @@ function session.send(playername, s, text, opts)
 	-- subtasks get only the skills their parent named, to keep their context small
 	if mode ~= "tool" and llm.tools.load_skill and not s.task then
 		s.skills = s.skills or {}
-		for _, name in ipairs(llm.match_skills(playername, text)) do
+		for _, name in ipairs(llm.match_skills(playername, text, s)) do
 			if not s.skills[name] then matched[#matched + 1] = name end
 		end
 	end
@@ -862,7 +867,7 @@ function session.send(playername, s, text, opts)
 	end
 	local attached = {}
 	for _, name in ipairs(pending) do
-		if llm.skill_available(playername, name) then attached[#attached + 1] = name end
+		if llm.skill_available(playername, name, s) then attached[#attached + 1] = name end
 	end
 	if mode == "auto" then
 		for _, name in ipairs(hints) do attached[#attached + 1] = name end
@@ -900,6 +905,9 @@ end
 
 -- /llm skills load: the skill is attached to the player's next message in this session
 function session.load_skill(playername, s, name)
+	if llm.skill_off(s, name) then
+		return false, "skill '" .. name .. "' is turned off in this chat (/llm skills auto " .. name .. ")"
+	end
 	if not llm.skill_available(playername, name) then
 		return false, "unknown skill '" .. name .. "' (/llm skills lists them)"
 	end
@@ -939,22 +947,106 @@ function session.unload_skill(playername, s, name)
 	return true, "Skill '" .. name .. "' unloaded from '" .. s.title .. "'."
 end
 
--- text for /llm skills: the available skills and their state in the session
-function session.skills_list(playername, s)
-	local pending = {}
-	for _, name in ipairs(s.pending_skills or {}) do pending[name] = true end
-	local L = {("Skills for '%s' (llm.skill_mode = %s):"):format(s.title, llm.config().skill_mode)}
-	local listed = {}
+-- state of a skill in a chat: "on" (loaded or sent with the next message), "off" (turned off by the player:
+-- not listed, matched or loadable) or "auto" (the model or llm.skill_mode decides)
+function session.skill_state(s, name)
+	if llm.skill_off(s, name) then return "off" end
+	if (s.skills or {})[name] or table.indexof(s.pending_skills or {}, name) > 0 then return "on" end
+	return "auto"
+end
+
+-- sets the state of a skill in a chat (see session.skill_state); returns ok, message
+function session.set_skill_state(playername, s, name, state)
+	local current = session.skill_state(s, name)
+	if state == current then
+		return false, ("skill '%s' is already %s in this chat"):format(name,
+			state == "on" and "loaded" or (state == "off" and "turned off" or "on auto"))
+	end
+	if state == "on" then
+		if current == "off" then
+			if not llm.skill_available(playername, name) then
+				return false, "skill '" .. name .. "' is no longer available"
+			end
+			s.skills_off[name] = nil
+			if not next(s.skills_off) then s.skills_off = nil end
+		end
+		return session.load_skill(playername, s, name)
+	end
+	if state ~= "off" and state ~= "auto" then
+		return false, "unknown skill state '" .. tostring(state) .. "'"
+	end
+	if state == "off" and not llm.skills[name] then
+		return false, "unknown skill '" .. name .. "' (/llm skills lists them)"
+	end
+	if current == "on" then
+		session.unload_skill(playername, s, name)
+	end
+	if state == "off" then
+		s.skills_off = s.skills_off or {}
+		s.skills_off[name] = true
+		add(s, {role = "info", content = "skill " .. name .. " turned off"})
+	else
+		if s.skills_off then
+			s.skills_off[name] = nil
+			if not next(s.skills_off) then s.skills_off = nil end
+		end
+		if current == "off" then
+			add(s, {role = "info", content = "skill " .. name .. " turned back on (auto)"})
+		end
+	end
+	session.save(playername)
+	notify(playername, s)
+	return true, ("Skill '%s' is %s in '%s'."):format(name, state == "off" and "turned off" or "on auto", s.title)
+end
+
+-- the player's defaults for new chats: the skills turned off in chat s
+function session.save_skill_defaults(playername, s)
+	local pdata = session.get_pdata(playername)
+	pdata.skills_off_default = s.skills_off and table.copy(s.skills_off) or nil
+	session.save(playername)
+	local names = {}
+	for name in pairs(pdata.skills_off_default or {}) do names[#names + 1] = name end
+	table.sort(names)
+	return true, #names > 0 and ("New chats start with these skills turned off: " .. table.concat(names, ", "))
+		or "New chats start with all skills on auto."
+end
+
+-- the skills shown for a chat: the available ones in registration order, then loaded or turned off ones that are
+-- no longer available (with unavailable = true). List of {name =, description =, state =, unavailable =}
+function session.skill_rows(playername, s)
+	local rows, listed = {}, {}
 	for _, skill in ipairs(llm.list_skills(playername)) do
 		listed[skill.name] = true
-		local state = (s.skills or {})[skill.name] and " [loaded]" or (pending[skill.name] and " [next message]" or "")
-		L[#L + 1] = "  " .. skill.name .. state .. ": " .. skill.description
+		rows[#rows + 1] = {name = skill.name, description = skill.description,
+			state = session.skill_state(s, skill.name)}
 	end
-	for name in pairs(s.skills or {}) do
-		if not listed[name] then L[#L + 1] = "  " .. name .. " [loaded, no longer available]" end
+	local extra = {}
+	for name in pairs(s.skills or {}) do extra[name] = true end
+	for _, name in ipairs(s.pending_skills or {}) do extra[name] = true end
+	for name in pairs(s.skills_off or {}) do extra[name] = true end
+	local names = {}
+	for name in pairs(extra) do
+		if not listed[name] then names[#names + 1] = name end
+	end
+	table.sort(names)
+	for _, name in ipairs(names) do
+		rows[#rows + 1] = {name = name, description = "no longer available", state = session.skill_state(s, name),
+			unavailable = true}
+	end
+	return rows
+end
+
+-- text for /llm skills: the available skills and their state in the session
+function session.skills_list(playername, s)
+	local labels = {on = " [loaded]", off = " [off]", auto = ""}
+	local L = {("Skills for '%s' (llm.skill_mode = %s):"):format(s.title, llm.config().skill_mode)}
+	for _, row in ipairs(session.skill_rows(playername, s)) do
+		local label = labels[row.state]
+		if row.state == "on" and not (s.skills or {})[row.name] then label = " [next message]" end
+		L[#L + 1] = "  " .. row.name .. label .. ": " .. row.description
 	end
 	if #L == 1 then L[#L + 1] = "  (none)" end
-	L[#L + 1] = "/llm skills load <name> | /llm skills unload <name>"
+	L[#L + 1] = "/llm skills load|unload|off|auto <name>"
 	return table.concat(L, "\n")
 end
 

@@ -263,13 +263,16 @@ local function palette_arg(v)
 	end
 end
 
-local function skills_arg(playername, v)
+local function skills_arg(playername, v, parent)
 	if v == nil then return nil end
 	if type(v) == "string" then v = {v} end
 	if type(v) ~= "table" then util.fail("'skills' must be a list of skill names") end
 	local res, seen = {}, {}
 	for _, name in ipairs(v) do
 		name = tostring(name):trim()
+		if llm.skill_off(parent, name) then
+			util.fail("the player turned skill '%s' off in this chat", name)
+		end
 		if not llm.skill_available(playername, name) then
 			util.fail("unknown skill '%s'", name)
 		end
@@ -324,7 +327,7 @@ llm.register_tool("run_subtask", {
 		local wait = wait_arg(args)
 		check_running(playername, parent, area, wait)
 		local c = start_child(playername, parent, {title = title, instructions = instructions, area = area,
-			skills = skills_arg(playername, args.skills), palette = palette_arg(args.palette)})
+			skills = skills_arg(playername, args.skills, parent), palette = palette_arg(args.palette)})
 		parent.subtasks_started = (parent.subtasks_started or 0) + 1
 		if not wait then
 			return done({subtask_id = c.id, status = "running",

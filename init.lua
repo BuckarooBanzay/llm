@@ -29,6 +29,7 @@ end
 
 if core.get_modpath("mtt") and mtt.enabled then
 	dofile(MP .. "/tools/undo.spec.lua")
+	dofile(MP .. "/skills/skills.spec.lua")
 	if core.get_modpath("advtrains") then
 		dofile(MP .. "/compat/advtrains.spec.lua")
 	end

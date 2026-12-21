@@ -275,12 +275,24 @@ in the dropped messages are added to the system prompt instead.
 
 Keywords match whole words, case-insensitive, also with a plural ending (`towers`).
 
-Players can manage the skills of their current chat tab themselves:
+Players can manage the skills of each chat tab themselves. The **Skills** button in the chat window opens a list
+where every skill has one of three states for that chat:
 
-* `/llm skills` lists the available skills and which are loaded.
-* `/llm skills load <name>` attaches the skill to the next message (in every mode).
-* `/llm skills unload <name>` removes it: its `build_script` functions stop working right away, and the next
-  message tells the model to stop following it.
+* **Off**: the model does not see it. It is left out of the skill list in the system prompt, keyword matching skips
+  it, and `load_skill` refuses it. Turning off a loaded skill unloads it.
+* **Auto** (default): the model, and `llm.skill_mode`, decide when to load it.
+* **On**: loaded; a skill that was not loaded yet is attached to the next message (in every mode).
+
+"Use these off-states for new chats" makes new chat tabs start with the same skills turned off. Subtasks always
+start with their parent's off-states, and `run_subtask` cannot hand them a skill that is off.
+
+The same from the chat:
+
+* `/llm skills` lists the available skills and their state in the current chat.
+* `/llm skills load <name>` attaches the skill to the next message (On).
+* `/llm skills unload <name>` removes it (back to Auto): its `build_script` functions stop working right away, and
+  the next message tells the model to stop following it.
+* `/llm skills off <name>` and `/llm skills auto <name>` turn it off and back to Auto.
 
 Only these exact forms are commands; any other text after `/llm` is sent as a message.
 

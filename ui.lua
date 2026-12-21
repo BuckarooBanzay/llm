@@ -15,7 +15,8 @@ local INPUT_H_BIG = 2.6     -- expanded multi-line prompt textarea
 local SCROLL_FACTOR = 0.1
 
 local state = {} -- playername -> {open = bool, follow = bool, scroll = n, scroll_max = n,
---                                  input_big = bool, draft = string}
+--                                  input_big = bool, draft = string, view = nil | "skills",
+--                                  skills_uid = uid, skills_rows = {name}, skills_scroll = n, skills_msg = string}
 
 local function get_state(name)
 	local st = state[name]
@@ -224,9 +225,90 @@ local function plan_list(items)
 	return table.concat(L, "\n"), 0.15 + math.min(#items, PLAN_LIST_LINES) * PLAN_LINE_H
 end
 
-local function formspec(name)
-	local s, pdata = session.current(name)
+-- the skills panel: the state of each skill in one chat, see session.skill_state
+local SKILL_ROW_H = 0.75
+local SKILL_LIST_Y, SKILL_LIST_H = 1.6, 9.9
+local SKILL_STATES = {
+	{id = "off", label = "Off", color = "#7a2a2a", tip = "Turned off: not listed, matched or loadable in this chat"},
+	{id = "auto", label = "Auto", color = "#1f5a6e", tip = "The model (and llm.skill_mode) decides when to load it"},
+	{id = "on", label = "On", color = "#2f6a3c", tip = "Loaded: sent with your next message"},
+}
+
+local function skills_formspec(name, s)
 	local st = get_state(name)
+	local rows = session.skill_rows(name, s)
+	local fs = {
+		"formspec_version[7]",
+		("size[%f,%f]"):format(W, H),
+		("label[0.3,0.5;%s]"):format(esc("Skills of '" .. s.title .. "'")),
+		("label[0.3,1.05;%s]"):format(core.colorize("#9a9a9a", esc(
+			"Off: hidden from the model. Auto: loaded when the task matches (llm.skill_mode = "
+			.. llm.config().skill_mode .. "). On: loaded, sent with your next message."))),
+		("box[0.3,%f;%f,%f;#00000060]"):format(SKILL_LIST_Y, W - 0.6, SKILL_LIST_H),
+		("scroll_container[0.3,%f;%f,%f;skills_scroll;vertical;%f]"):format(SKILL_LIST_Y, W - 1.0, SKILL_LIST_H,
+			SCROLL_FACTOR),
+	}
+	st.skills_rows = {}
+	local y = 0.15
+	for i, row in ipairs(rows) do
+		st.skills_rows[i] = row.name
+		for j, def in ipairs(SKILL_STATES) do
+			-- a skill that is no longer available can only be unloaded or kept off
+			if not (row.unavailable and def.id == "on" and row.state ~= "on") then
+				local btn = "sk_" .. def.id .. "_" .. i
+				if row.state == def.id then
+					fs[#fs + 1] = ("style[%s;bgcolor=%s;textcolor=#ffffff]"):format(btn, def.color)
+				else
+					fs[#fs + 1] = ("style[%s;bgcolor=#3a3d44;textcolor=#9a9a9a]"):format(btn)
+				end
+				fs[#fs + 1] = ("button[%f,%f;1.05,0.6;%s;%s]"):format(0.1 + (j - 1) * 1.1, y, btn, def.label)
+				fs[#fs + 1] = ("tooltip[%s;%s]"):format(btn, esc(def.tip))
+			end
+		end
+		local title_color = row.unavailable and "#9a9a9a" or (row.state == "off" and "#b07070" or "#e8e8e8")
+		fs[#fs + 1] = ("label[3.6,%f;%s]"):format(y + 0.3, core.colorize(title_color, esc(row.name)))
+		fs[#fs + 1] = ("label[6.6,%f;%s]"):format(y + 0.3,
+			core.colorize("#b8b8b8", esc(shorten(row.description, 90))))
+		y = y + SKILL_ROW_H
+	end
+	if #rows == 0 then
+		fs[#fs + 1] = ("label[0.2,0.5;%s]"):format(esc("No skills are available."))
+		y = 1
+	end
+	fs[#fs + 1] = "scroll_container_end[]"
+	local max = math.max(0, math.ceil((y + 0.1 - SKILL_LIST_H) / SCROLL_FACTOR))
+	st.skills_scroll = math.min(st.skills_scroll or 0, max)
+	fs[#fs + 1] = ("scrollbaroptions[min=0;max=%d;smallstep=10;largestep=%d;thumbsize=%d]"):format(
+		max, math.floor(SKILL_LIST_H / SCROLL_FACTOR * 0.8), math.floor(SKILL_LIST_H / SCROLL_FACTOR))
+	fs[#fs + 1] = ("scrollbar[%f,%f;0.35,%f;vertical;skills_scroll;%d]"):format(W - 0.7, SKILL_LIST_Y,
+		SKILL_LIST_H, st.skills_scroll)
+
+	if st.skills_msg then
+		fs[#fs + 1] = ("label[0.3,%f;%s]"):format(SKILL_LIST_Y + SKILL_LIST_H + 0.35,
+			core.colorize("#e6db74", esc(st.skills_msg)))
+	end
+	local btn_y = INPUT_BOTTOM - INPUT_H_SMALL
+	fs[#fs + 1] = ("button[0.3,%f;6,%f;skills_default;Use these off-states for new chats]"):format(btn_y,
+		INPUT_H_SMALL)
+	fs[#fs + 1] = "tooltip[skills_default;New chat tabs start with the skills that are off here turned off]"
+	fs[#fs + 1] = ("button[15.2,%f;2.5,%f;skills_back;Back to chat]"):format(btn_y, INPUT_H_SMALL)
+	return table.concat(fs)
+end
+
+-- the chat whose skills the panel shows; nil (back to the chat) when it was closed
+local function skills_session(name)
+	local st = get_state(name)
+	return st.skills_uid and session.by_uid(name, st.skills_uid)
+end
+
+local function formspec(name)
+	local st = get_state(name)
+	if st.view == "skills" then
+		local ss = skills_session(name)
+		if ss then return skills_formspec(name, ss) end
+		st.view = nil
+	end
+	local s, pdata = session.current(name)
 	local fs = {
 		"formspec_version[7]",
 		("size[%f,%f]"):format(W, H),
@@ -251,6 +333,10 @@ local function formspec(name)
 	fs[#fs + 1] = ("field[0.3,0.35;5,0.7;title;;%s]"):format(esc(s.title))
 	fs[#fs + 1] = "field_close_on_enter[title;false]"
 	fs[#fs + 1] = "button[5.4,0.35;1.8,0.7;rename;Rename]"
+	local loaded = #(s.pending_skills or {})
+	for _ in pairs(s.skills or {}) do loaded = loaded + 1 end
+	fs[#fs + 1] = ("button[7.4,0.35;2,0.7;skills;%s]"):format(loaded > 0 and ("Skills (" .. loaded .. ")") or "Skills")
+	fs[#fs + 1] = "tooltip[skills;Choose which skills (building guides) this chat uses]"
 	if s.busy then
 		fs[#fs + 1] = "button[11.4,0.35;2,0.7;stop;Stop]"
 	elseif s.waiting then
@@ -404,9 +490,46 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 
 	if fields.quit then
 		st.open = false
+		st.view = nil -- /llm opens the chat again, not the skills panel
 		return true
 	end
 	if not core.check_player_privs(name, {llm = true}) then
+		return true
+	end
+
+	if st.view == "skills" then
+		local ss = skills_session(name)
+		if fields.skills_scroll and not (fields.skills_back or fields.skills_default) then
+			local value = tonumber(fields.skills_scroll:match(":(%d+)"))
+			local changed = false
+			for field in pairs(fields) do
+				if field:match("^sk_") then changed = true end
+			end
+			if value and not changed then
+				st.skills_scroll = value
+				return true
+			end
+		end
+		if not ss or fields.skills_back then
+			st.view = nil
+			st.skills_msg = nil
+			llm.show(name)
+			return true
+		end
+		if fields.skills_default then
+			local _, msg = session.save_skill_defaults(name, ss)
+			st.skills_msg = msg
+		end
+		for field in pairs(fields) do
+			local id, i = field:match("^sk_(%a+)_(%d+)$")
+			local skill = i and st.skills_rows and st.skills_rows[tonumber(i)]
+			if skill then
+				local _, msg = session.set_skill_state(name, ss, skill, id)
+				st.skills_msg = msg
+				break
+			end
+		end
+		llm.show(name)
 		return true
 	end
 
@@ -427,7 +550,8 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 
 	-- scrollbar movement: remember position, no redraw
 	if fields.hist and not (fields.send or fields.key_enter_field or fields.rename or fields.clear
-			or fields.close_session or fields.stop or fields.plan_toggle or fields.input_toggle or option) then
+			or fields.close_session or fields.stop or fields.plan_toggle or fields.input_toggle or fields.skills
+			or option) then
 		local value = tonumber(fields.hist:match(":(%d+)"))
 		local tab = tonumber(fields.tabs)
 		if value and (not tab or tab == pdata.current) then
@@ -470,6 +594,11 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 			s.title = title:sub(1, 40)
 			session.save(name)
 		end
+	elseif fields.skills then
+		st.view = "skills"
+		st.skills_uid = s.uid
+		st.skills_scroll = 0
+		st.skills_msg = nil
 	elseif fields.input_toggle then
 		st.input_big = not st.input_big
 	elseif fields.plan_toggle then
@@ -498,16 +627,17 @@ core.register_on_leaveplayer(function(player)
 end)
 
 core.register_chatcommand("llm", {
-	params = "[message] | skills [load|unload <name>] | task <instructions>",
-	description = "Open the LLM chat assistant (optionally sending a message); skills: list, load or unload "
-		.. "the skills of the current chat; task: start a background subtask of the current chat in a new tab",
+	params = "[message] | skills [load|unload|off|auto <name>] | task <instructions>",
+	description = "Open the LLM chat assistant (optionally sending a message); skills: list, load, unload, turn "
+		.. "off or back to auto the skills of the current chat; task: start a background subtask of the current "
+		.. "chat in a new tab",
 	privs = {llm = true},
 	func = function(name, param)
 		if not core.get_player_by_name(name) then
 			return false, "You must be online to use the chat window"
 		end
 		param = param:trim()
-		-- exactly "skills", "skills load <name>" or "skills unload <name>"; anything else is a message
+		-- exactly "skills" or "skills load|unload|off|auto <name>"; anything else is a message
 		local sub_cmd, skill = param:match("^skills%s+(%a+)%s+([%w_%-]+)$")
 		local task = param:match("^task%s+(.+)$")
 		if task then
@@ -521,6 +651,8 @@ core.register_chatcommand("llm", {
 				return session.load_skill(name, s, skill)
 			end
 			return session.unload_skill(name, s, skill)
+		elseif skill and (sub_cmd == "off" or sub_cmd == "auto") then
+			return session.set_skill_state(name, session.current(name), skill, sub_cmd)
 		end
 		if param ~= "" then
 			local s = session.current(name)

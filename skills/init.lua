@@ -82,32 +82,38 @@ function llm.register_skill(name, def)
 	llm.skills[name] = skill
 end
 
--- skill available to the player: its mods are installed and the player has its privs
-function llm.skill_available(playername, name)
+-- whether the player turned a skill off in a chat session
+function llm.skill_off(s, name)
+	return s ~= nil and s.skills_off ~= nil and s.skills_off[name] == true
+end
+
+-- skill available to the player: its mods are installed and the player has its privs. With a chat session s,
+-- also not turned off there.
+function llm.skill_available(playername, name, s)
 	local skill = llm.skills[name]
-	if not skill then return false end
+	if not skill or llm.skill_off(s, name) then return false end
 	for _, mod in ipairs(skill.requires) do
 		if not core.get_modpath(mod) then return false end
 	end
 	return not skill.privs or core.check_player_privs(playername, skill.privs)
 end
 
--- available skills in registration order
-function llm.list_skills(playername)
+-- available skills in registration order (with s: without the ones turned off in that chat)
+function llm.list_skills(playername, s)
 	local res = {}
 	for _, name in ipairs(order) do
-		if llm.skill_available(playername, name) then
+		if llm.skill_available(playername, name, s) then
 			res[#res + 1] = llm.skills[name]
 		end
 	end
 	return res
 end
 
--- names of the available skills whose keywords occur in text
-function llm.match_skills(playername, text)
+-- names of the available skills whose keywords occur in text (with s: not turned off in that chat)
+function llm.match_skills(playername, text, s)
 	local lower = " " .. (text or ""):lower() .. " "
 	local res = {}
-	for _, skill in ipairs(llm.list_skills(playername)) do
+	for _, skill in ipairs(llm.list_skills(playername, s)) do
 		for _, pat in ipairs(skill.patterns) do
 			if lower:find(pat) then
 				res[#res + 1] = skill.name
@@ -139,7 +145,7 @@ function llm.skill_scripts(playername, s)
 	local res = {}
 	for name in pairs(s and s.skills or {}) do
 		local skill = llm.skills[name]
-		if skill and skill.script and llm.skill_available(playername, name) then
+		if skill and skill.script and llm.skill_available(playername, name, s) then
 			res[#res + 1] = {name = name, script = skill.script}
 		end
 	end
@@ -222,15 +228,18 @@ llm.register_tool("load_skill", {
 	},
 	func = function(playername, args, ctx)
 		local name = type(args.name) == "string" and args.name:trim() or ""
-		if not llm.skill_available(playername, name) then
+		local s = ctx and ctx.session
+		if llm.skill_off(s, name) and llm.skill_available(playername, name) then
+			util.fail("the player turned skill '%s' off in this chat: do without it", name)
+		end
+		if not llm.skill_available(playername, name, s) then
 			local names = {}
-			for _, skill in ipairs(llm.list_skills(playername)) do
+			for _, skill in ipairs(llm.list_skills(playername, s)) do
 				names[#names + 1] = skill.name
 			end
 			util.fail("unknown skill '%s' (available: %s)", name,
 				#names > 0 and table.concat(names, ", ") or "none")
 		end
-		local s = ctx and ctx.session
 		if s then
 			s.skills = s.skills or {}
 			if s.skills[name] then
