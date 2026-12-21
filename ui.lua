@@ -145,6 +145,18 @@ local function render_message(m)
 	end
 end
 
+-- background tint and left accent strip of a message, by role; nil: drawn without a card
+local CARDS = {
+	user = {bg = "#1e3a5048", accent = "#7fd4ff"},
+	assistant = {bg = "#ffffff0c", accent = "#a6e22e"},
+	error = {bg = "#5a1e1e60", accent = "#ff5555"},
+}
+
+local function message_card(m)
+	if m.role == "tool" and m.answer then return CARDS.user end
+	return CARDS[m.role]
+end
+
 local PLAN_COLORS = {done = "#a6e22e", doing = "#e6db74", failed = "#ff7070", todo = "#c8c8c8"}
 local PLAN_HEAD_H = 0.6       -- height of the one-line plan header
 local PLAN_HEAD_CHARS = 80    -- characters that fit next to the expand button
@@ -218,6 +230,13 @@ local function formspec(name)
 	local fs = {
 		"formspec_version[7]",
 		("size[%f,%f]"):format(W, H),
+		-- send is the primary action, close deletes the session, stop interrupts the assistant
+		"style[send;bgcolor=#2f6a3c]",
+		"style[stop;bgcolor=#8a6a1e]",
+		"style[close_session;bgcolor=#7a2a2a]",
+		"style[opt1,opt2,opt3,opt4,opt5,opt6,opt7,opt8;bgcolor=#1f5a6e]",
+		-- the prompt input draws no box of its own, it sits on the dark box drawn below
+		"style[input;border=false;textcolor=#e8e8e8]",
 	}
 
 	-- tabs
@@ -287,11 +306,21 @@ local function formspec(name)
 		y = y + 1.5
 	end
 	for i = first, #s.messages do
-		local markup, plain = render_message(s.messages[i])
+		local m = s.messages[i]
+		local markup, plain = render_message(m)
 		if markup ~= "" then
 			local h = text_height(plain) + 0.1
-			fs[#fs + 1] = ("hypertext[0.2,%f;%f,%f;msg%d;%s]"):format(y, TEXT_W, h, i, esc(markup))
-			y = y + h + 0.1
+			local card = message_card(m)
+			if card then
+				-- the card is a little taller than the text so it does not touch the first and last line
+				fs[#fs + 1] = ("box[0.1,%f;%f,%f;%s]"):format(y, TEXT_W + 0.1, h + 0.1, card.bg)
+				fs[#fs + 1] = ("box[0.1,%f;0.06,%f;%s]"):format(y, h + 0.1, card.accent)
+				fs[#fs + 1] = ("hypertext[0.3,%f;%f,%f;msg%d;%s]"):format(y + 0.05, TEXT_W - 0.1, h, i, esc(markup))
+				y = y + h + 0.25
+			else
+				fs[#fs + 1] = ("hypertext[0.3,%f;%f,%f;msg%d;%s]"):format(y, TEXT_W - 0.1, h, i, esc(markup))
+				y = y + h + 0.1
+			end
 		end
 	end
 	fs[#fs + 1] = "scroll_container_end[]"
@@ -323,11 +352,14 @@ local function formspec(name)
 		fs[#fs + 1] = ("label[0.3,%f;%s]"):format(input_y - 0.35, core.colorize(color, esc(status)))
 	end
 	local draft = esc(st.draft or "")
+	-- a thin light outline around a dark input area
+	fs[#fs + 1] = ("box[0.3,%f;14.3,%f;#5a606a]"):format(input_y, input_h)
+	fs[#fs + 1] = ("box[0.325,%f;14.25,%f;#101216]"):format(input_y + 0.025, input_h - 0.05)
 	if st.input_big then
 		-- Enter adds a line here, so only the Send button sends
-		fs[#fs + 1] = ("textarea[0.3,%f;14.3,%f;input;;%s]"):format(input_y, input_h, draft)
+		fs[#fs + 1] = ("textarea[0.45,%f;14.05,%f;input;;%s]"):format(input_y + 0.1, input_h - 0.2, draft)
 	else
-		fs[#fs + 1] = ("field[0.3,%f;14.3,%f;input;;%s]"):format(input_y, input_h, draft)
+		fs[#fs + 1] = ("field[0.45,%f;14.05,%f;input;;%s]"):format(input_y, input_h, draft)
 		fs[#fs + 1] = "field_close_on_enter[input;false]"
 	end
 	local btn_y = INPUT_BOTTOM - INPUT_H_SMALL
