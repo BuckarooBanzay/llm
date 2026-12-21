@@ -4,7 +4,7 @@
 local util = llm.util
 
 local MAX_ITEMS = 30
-local MAX_TITLE = 120
+local MAX_TITLE = 50
 local STATUSES = {todo = true, doing = true, done = true, failed = true}
 local MARKS = {todo = "[ ]", doing = "[>]", done = "[x]", failed = "[!]"}
 
@@ -37,7 +37,11 @@ local function parse_item(v, i)
 	if not STATUSES[status] then
 		util.fail("items[%d].status must be todo, doing, done or failed", i)
 	end
-	local item = {id = id:trim():sub(1, 20), title = title:sub(1, MAX_TITLE), status = status}
+	if #title > MAX_TITLE then
+		-- cut at a word boundary, never inside a UTF-8 character
+		title = title:sub(1, MAX_TITLE + 1):match("^(.*)%s") or title:sub(1, MAX_TITLE):gsub("[\192-\255][\128-\191]*$", "")
+	end
+	local item = {id = id:trim():sub(1, 20), title = title, status = status}
 	if type(v.area) == "table" and v.area.pos1 and v.area.pos2 then
 		local minp, maxp = vector.sort(util.pos(v.area.pos1, "area.pos1"), util.pos(v.area.pos2, "area.pos2"))
 		item.area = {minp = minp, maxp = maxp}
@@ -48,7 +52,8 @@ end
 llm.register_tool("update_plan", {
 	description = "Write down or update your plan for a larger job as a checklist the player sees. Send the "
 		.. "whole list each time (it replaces the previous one) and update item statuses as you go. Use it for "
-		.. "jobs with several parts (e.g. a house: foundation, walls, roof, interior), not for small tasks.",
+		.. "jobs with several parts (e.g. a house: foundation, walls, roof, interior), not for small tasks. "
+		.. "Keep titles short labels (2-6 words); put details in your reply instead.",
 	parameters = {
 		type = "object",
 		properties = {
@@ -59,7 +64,8 @@ llm.register_tool("update_plan", {
 					type = "object",
 					properties = {
 						id = {type = "string", description = "short id, e.g. 1, 2, roof"},
-						title = {type = "string", description = "what the step does"},
+						title = {type = "string", description = "short label of the step, 2-6 words (max " .. MAX_TITLE
+							.. " chars), e.g. 'East wing walls'"},
 						status = {type = "string", enum = {"todo", "doing", "done", "failed"}},
 						area = {
 							type = "object",

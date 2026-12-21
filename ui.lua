@@ -65,6 +65,22 @@ local function spaced_json(s)
 	return s
 end
 
+-- one line for an update_plan call in the history, the plan itself is shown above it
+local function plan_call_text(arguments)
+	local args = llm.json.decode(arguments)
+	if type(args) ~= "table" or type(args.items) ~= "table" then return nil end
+	local done, current = 0, nil
+	for _, it in ipairs(args.items) do
+		if type(it) == "table" then
+			if it.status == "done" then done = done + 1 end
+			if it.status == "doing" and not current and type(it.title) == "string" then current = it.title end
+		end
+	end
+	local text = ("%d/%d done"):format(done, #args.items)
+	if current then text = text .. ", now: " .. shorten(current, 60) end
+	return text
+end
+
 -- returns markup and plain text (for height estimation) of a message
 local function render_message(m)
 	if m.role == "user" then
@@ -79,6 +95,7 @@ local function render_message(m)
 		end
 		for _, tc in ipairs(m.tool_calls or {}) do
 			local q = tc["function"].name == "ask_user" and llm.json.decode(tc["function"].arguments)
+			local plan_text = tc["function"].name == "update_plan" and plan_call_text(tc["function"].arguments)
 			if type(q) == "table" and type(q.question) == "string" then
 				local text = q.question:trim()
 				if type(q.options) == "table" and #q.options > 0 then
@@ -88,6 +105,11 @@ local function render_message(m)
 				end
 				parts[#parts + 1] = "<b><style color=#66d9ef>Assistant asks:</style></b> " .. ht(text, true)
 				plain[#plain + 1] = "Assistant asks: " .. text
+			elseif plan_text then
+				local text = plan_text
+				parts[#parts + 1] = "<style color=#e6db74>→ <b>update_plan</b></style> <style color=#c8c0a0>"
+					.. ht(text) .. "</style>"
+				plain[#plain + 1] = "→ update_plan " .. text
 			else
 				local args = spaced_json(shorten(tc["function"].arguments, 240))
 				parts[#parts + 1] = "<style color=#e6db74>→ <b>" .. ht(tc["function"].name) .. "</b></style> "
@@ -99,6 +121,9 @@ local function render_message(m)
 	elseif m.role == "tool" and m.answer then
 		local text = m.content or ""
 		return "<b><style color=#7fd4ff>You:</style></b> " .. ht(text), "You: " .. text
+	elseif m.role == "tool" and m.name == "update_plan" and not m.failed then
+		-- the plan is shown above the history
+		return "", ""
 	elseif m.role == "tool" then
 		local text = spaced_json(shorten(m.content, 300):gsub("\n", " "))
 		local color = m.failed and "#ff7070" or "#9a9a9a"
@@ -117,18 +142,70 @@ local function render_message(m)
 end
 
 local PLAN_COLORS = {done = "#a6e22e", doing = "#e6db74", failed = "#ff7070", todo = "#c8c8c8"}
-local PLAN_MAX_LINES = 3
+local PLAN_HEAD_H = 0.6       -- height of the one-line plan header
+local PLAN_HEAD_CHARS = 80    -- characters that fit next to the expand button
+local PLAN_LINE_H = 0.45      -- height of one line of the expanded plan
+local PLAN_LIST_LINES = 8     -- expanded plan lines shown before it scrolls
 
--- the plan (update_plan) as one wrapped checklist line: markup and its height
-local function plan_markup(items)
-	local parts, len = {}, 0
+-- done and total item counts of a plan
+local function plan_progress(items)
+	local done = 0
 	for _, it in ipairs(items) do
-		local text = llm.plan.MARKS[it.status] .. " " .. it.title
-		len = len + #text + 3
-		parts[#parts + 1] = "<style color=" .. (PLAN_COLORS[it.status] or "#c8c8c8") .. ">" .. ht(text) .. "</style>"
+		if it.status == "done" then done = done + 1 end
 	end
-	local lines = math.min(PLAN_MAX_LINES, math.max(1, math.ceil((len + 6) / CHARS_PER_LINE)))
-	return "<b>Plan:</b> " .. table.concat(parts, "  ·  "), 0.15 + lines * WRAP_H
+	return done, #items
+end
+
+-- the plan in one line: progress, the current and failed steps and the next one; what does not fit
+-- is counted as "+N more"
+local function plan_header(items)
+	local done, total = plan_progress(items)
+	local color = done == total and PLAN_COLORS.done or "#ffffff"
+	local head = ("Plan %d/%d"):format(done, total)
+	local parts, len = {}, #head
+	local open, shown = total - done, 0
+	local function add(text, c)
+		local room = PLAN_HEAD_CHARS - len - 4
+		if #text > room then
+			if room < 16 then return end
+			text = shorten(text, room - 1)
+		end
+		parts[#parts + 1] = "<style color=" .. c .. ">" .. ht(text) .. "</style>"
+		len = len + 4 + #text
+		shown = shown + 1
+	end
+	for _, it in ipairs(items) do
+		if it.status == "doing" then add("> " .. it.title, PLAN_COLORS.doing) end
+	end
+	for _, it in ipairs(items) do
+		if it.status == "failed" then add("! " .. it.title, PLAN_COLORS.failed) end
+	end
+	for _, it in ipairs(items) do
+		if it.status == "todo" then
+			add("next: " .. it.title, "#9a9a9a")
+			break
+		end
+	end
+	if open == 0 then
+		parts[#parts + 1] = "<style color=" .. PLAN_COLORS.done .. ">all done</style>"
+	elseif open > shown then
+		parts[#parts + 1] = "<style color=#9a9a9a>+" .. (open - shown) .. " more</style>"
+	end
+	return "<b><style color=" .. color .. ">" .. head .. "</style></b>    " .. table.concat(parts, "  ·  ")
+end
+
+-- the whole plan, one step per line: markup and its height
+local function plan_list(items)
+	local L = {}
+	for _, it in ipairs(items) do
+		local line = "<style color=" .. (PLAN_COLORS[it.status] or "#c8c8c8") .. ">"
+			.. ht(llm.plan.MARKS[it.status] .. " " .. it.title) .. "</style>"
+		if it.area then
+			line = line .. "  <style color=#7a8a9a>" .. ht(llm.util.area_string(it.area)) .. "</style>"
+		end
+		L[#L + 1] = line
+	end
+	return table.concat(L, "\n"), 0.15 + math.min(#items, PLAN_LIST_LINES) * PLAN_LINE_H
 end
 
 local function formspec(name)
@@ -165,8 +242,20 @@ local function formspec(name)
 	-- plan checklist, above the history
 	local hist_y, hist_h = HIST_Y, HIST_H
 	if s.plan then
-		local markup, h = plan_markup(s.plan)
-		fs[#fs + 1] = ("hypertext[%f,%f;%f,%f;plan;%s]"):format(HIST_X, HIST_Y, HIST_W + 0.4, h, esc(markup))
+		local bw = 1.6
+		fs[#fs + 1] = ("hypertext[%f,%f;%f,%f;plan;%s]"):format(HIST_X, HIST_Y + 0.1, HIST_W + 0.3 - bw,
+			PLAN_HEAD_H - 0.1, esc(plan_header(s.plan)))
+		fs[#fs + 1] = ("button[%f,%f;%f,0.5;plan_toggle;%s]"):format(HIST_X + HIST_W + 0.4 - bw, HIST_Y, bw,
+			st.plan_open and "Hide plan" or "Show plan")
+		fs[#fs + 1] = "tooltip[plan_toggle;Show or hide all steps of the plan]"
+		local h = PLAN_HEAD_H
+		if st.plan_open then
+			local markup, list_h = plan_list(s.plan)
+			fs[#fs + 1] = ("box[%f,%f;%f,%f;#00000040]"):format(HIST_X, HIST_Y + h, HIST_W + 0.4, list_h)
+			fs[#fs + 1] = ("hypertext[%f,%f;%f,%f;plan_list;%s]"):format(HIST_X + 0.1, HIST_Y + h + 0.05,
+				HIST_W + 0.2, list_h - 0.05, esc(markup))
+			h = h + list_h
+		end
 		hist_y, hist_h = HIST_Y + h + 0.05, HIST_H - h - 0.05
 	end
 
@@ -280,7 +369,7 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 
 	-- scrollbar movement: remember position, no redraw
 	if fields.hist and not (fields.send or fields.key_enter_field or fields.rename or fields.clear
-			or fields.close_session or fields.stop or option) then
+			or fields.close_session or fields.stop or fields.plan_toggle or option) then
 		local value = tonumber(fields.hist:match(":(%d+)"))
 		local tab = tonumber(fields.tabs)
 		if value and (not tab or tab == pdata.current) then
@@ -321,6 +410,8 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 			s.title = title:sub(1, 40)
 			session.save(name)
 		end
+	elseif fields.plan_toggle then
+		st.plan_open = not st.plan_open
 	elseif fields.stop then
 		session.stop(name, s)
 	elseif fields.clear then
