@@ -57,3 +57,24 @@ function llm.storage_save(playername, pdata)
 		skills_off_default = pdata.skills_off_default,
 	}))
 end
+
+-- personal skills of a player (see llm.save_personal_skill): name -> {description, body, keywords, requires,
+-- script, version, updated}
+local function skills_key(playername)
+	return "skills:player:" .. playername
+end
+
+function llm.storage_load_skills(playername)
+	local s = storage:get_string(skills_key(playername))
+	if s == "" then return nil end
+	local data = core.deserialize(s, true)
+	if type(data) ~= "table" then
+		core.log("warning", "[llm] could not load the skills of " .. playername)
+		return nil
+	end
+	return data
+end
+
+function llm.storage_save_skills(playername, defs)
+	storage:set_string(skills_key(playername), next(defs) and core.serialize(defs) or "")
+end

@@ -322,7 +322,7 @@ local function system_prompt(playername, s, reloaded, hidden)
 		add_line("These skills were loaded earlier in this chat (the messages are no longer shown):")
 		for _, name in ipairs(reloaded) do
 			add_line("")
-			add_line(llm.skill_text(name))
+			add_line(llm.skill_text(name, playername))
 		end
 	end
 
@@ -471,7 +471,7 @@ local function request_messages(playername, s)
 	if start > 1 and s.skills and next(s.skills) then
 		local seen = visible_skills(msgs, start)
 		for name in pairs(s.skills) do
-			if not seen[name] and llm.skills[name] then
+			if not seen[name] and llm.get_skill(playername, name) then
 				reloaded[#reloaded + 1] = name
 			end
 		end
@@ -538,8 +538,13 @@ local function request_messages(playername, s)
 				parts[#parts + 1] = "[skills unloaded by the player: " .. table.concat(m.skills_removed, ", ")
 					.. ": no longer follow them; their build_script functions are gone]"
 			end
+			if m.skills_updated then
+				parts[#parts + 1] = "[skills changed by the player: " .. table.concat(m.skills_updated, ", ")
+					.. ": follow the new versions below instead of the earlier ones]"
+			end
 			for _, name in ipairs(m.skills or {}) do
-				local text = llm.skill_text(name)
+				-- the text as it was when attached (older messages: the current one)
+				local text = m.skill_texts and m.skill_texts[name] or llm.skill_text(name, playername)
 				if text then parts[#parts + 1] = text .. "\n# End of skill: " .. name end
 			end
 			parts[#parts + 1] = m.content or ""
@@ -873,18 +878,38 @@ function session.send(playername, s, text, opts)
 		for _, name in ipairs(hints) do attached[#attached + 1] = name end
 		hints = {}
 	end
-	if #attached == 0 then attached = nil end
-	if attached then
+	-- loaded skills the player changed since (a revision recorded before revisions existed is left alone)
+	local updated = {}
+	for name, rev in pairs(s.skills or {}) do
+		local skill = llm.get_skill(playername, name)
+		if type(rev) == "string" and skill and skill.rev ~= rev and llm.skill_available(playername, name, s)
+				and table.indexof(attached, name) < 0 then
+			updated[#updated + 1] = name
+		end
+	end
+	table.sort(updated)
+	for _, name in ipairs(updated) do attached[#attached + 1] = name end
+	local skill_texts
+	if #attached == 0 then
+		attached = nil
+	else
 		s.skills = s.skills or {}
-		for _, name in ipairs(attached) do s.skills[name] = true end
+		skill_texts = {}
+		for _, name in ipairs(attached) do
+			local skill = llm.get_skill(playername, name)
+			s.skills[name] = skill.rev
+			skill_texts[name] = llm.skill_text(skill)
+		end
 	end
 	s.pending_skills = nil
 	local removed = s.dropped_skills
 	s.dropped_skills = nil
 	add(s, {role = "user", content = text, context = opts and opts.context or player_context(playername, hints),
-		skills = attached, skills_removed = removed})
+		skills = attached, skill_texts = skill_texts, skills_removed = removed,
+		skills_updated = #updated > 0 and updated or nil})
 	if attached then
-		add(s, {role = "info", content = "skills attached: " .. table.concat(attached, ", ")})
+		add(s, {role = "info", content = "skills attached: " .. table.concat(attached, ", ")
+			.. (#updated > 0 and (" (changed: " .. table.concat(updated, ", ") .. ")") or "")})
 	end
 	s.busy = true
 	s.cancel = nil
@@ -975,7 +1000,7 @@ function session.set_skill_state(playername, s, name, state)
 	if state ~= "off" and state ~= "auto" then
 		return false, "unknown skill state '" .. tostring(state) .. "'"
 	end
-	if state == "off" and not llm.skills[name] then
+	if state == "off" and not llm.get_skill(playername, name) then
 		return false, "unknown skill '" .. name .. "' (/llm skills lists them)"
 	end
 	if current == "on" then
@@ -1012,13 +1037,16 @@ function session.save_skill_defaults(playername, s)
 end
 
 -- the skills shown for a chat: the available ones in registration order, then loaded or turned off ones that are
--- no longer available (with unavailable = true). List of {name =, description =, state =, unavailable =}
+-- no longer available (with unavailable = true). List of {name =, description =, state =, unavailable =,
+-- source = "built-in" | "world" | "mod" | "mine", replaces = source of the global skill a personal one replaces}
 function session.skill_rows(playername, s)
 	local rows, listed = {}, {}
 	for _, skill in ipairs(llm.list_skills(playername)) do
 		listed[skill.name] = true
+		local global = llm.skills[skill.name]
 		rows[#rows + 1] = {name = skill.name, description = skill.description,
-			state = session.skill_state(s, skill.name)}
+			state = session.skill_state(s, skill.name), source = skill.source,
+			replaces = skill.source == "mine" and global and global.source or nil}
 	end
 	local extra = {}
 	for name in pairs(s.skills or {}) do extra[name] = true end
@@ -1043,10 +1071,12 @@ function session.skills_list(playername, s)
 	for _, row in ipairs(session.skill_rows(playername, s)) do
 		local label = labels[row.state]
 		if row.state == "on" and not (s.skills or {})[row.name] then label = " [next message]" end
+		if row.source == "mine" then label = label .. (row.replaces and " (yours, replaces " .. row.replaces .. ")"
+			or " (yours)") end
 		L[#L + 1] = "  " .. row.name .. label .. ": " .. row.description
 	end
 	if #L == 1 then L[#L + 1] = "  (none)" end
-	L[#L + 1] = "/llm skills load|unload|off|auto <name>"
+	L[#L + 1] = "/llm skills load|unload|off|auto <name> | /llm skills edit [name]"
 	return table.concat(L, "\n")
 end
 

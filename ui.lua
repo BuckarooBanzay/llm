@@ -15,8 +15,10 @@ local INPUT_H_BIG = 2.6     -- expanded multi-line prompt textarea
 local SCROLL_FACTOR = 0.1
 
 local state = {} -- playername -> {open = bool, follow = bool, scroll = n, scroll_max = n,
---                                  input_big = bool, draft = string, view = nil | "skills",
---                                  skills_uid = uid, skills_rows = {name}, skills_scroll = n, skills_msg = string}
+--                                  input_big = bool, draft = string, view = nil | "skills" | "skill_edit",
+--                                  skills_uid = uid, skills_rows = {name}, skills_scroll = n, skills_msg = string,
+--                                  edit = {old_name, title, name, description, keywords, requires, body, script,
+--                                          error, preview, confirm_delete}}
 
 local function get_state(name)
 	local st = state[name]
@@ -266,9 +268,20 @@ local function skills_formspec(name, s)
 			end
 		end
 		local title_color = row.unavailable and "#9a9a9a" or (row.state == "off" and "#b07070" or "#e8e8e8")
-		fs[#fs + 1] = ("label[3.6,%f;%s]"):format(y + 0.3, core.colorize(title_color, esc(row.name)))
-		fs[#fs + 1] = ("label[6.6,%f;%s]"):format(y + 0.3,
-			core.colorize("#b8b8b8", esc(shorten(row.description, 90))))
+		fs[#fs + 1] = ("label[3.6,%f;%s]"):format(y + 0.3, core.colorize(title_color, esc(shorten(row.name, 22))))
+		if row.source then
+			local source = row.source == "mine" and (row.replaces and "mine (custom)" or "mine") or row.source
+			fs[#fs + 1] = ("label[6.3,%f;%s]"):format(y + 0.3,
+				core.colorize(row.source == "mine" and "#a6e22e" or "#808080", esc(source)))
+		end
+		fs[#fs + 1] = ("label[8.1,%f;%s]"):format(y + 0.3,
+			core.colorize("#b8b8b8", esc(shorten(row.description, 62))))
+		if not row.unavailable then
+			local mine = row.source == "mine"
+			fs[#fs + 1] = ("button[15.1,%f;1.75,0.6;sk_edit_%d;%s]"):format(y, i, mine and "Edit" or "Customize")
+			fs[#fs + 1] = ("tooltip[sk_edit_%d;%s]"):format(i, esc(mine and "Change your skill"
+				or "Make your own copy of this skill: it replaces the original for you only"))
+		end
 		y = y + SKILL_ROW_H
 	end
 	if #rows == 0 then
@@ -288,10 +301,91 @@ local function skills_formspec(name, s)
 			core.colorize("#e6db74", esc(st.skills_msg)))
 	end
 	local btn_y = INPUT_BOTTOM - INPUT_H_SMALL
-	fs[#fs + 1] = ("button[0.3,%f;6,%f;skills_default;Use these off-states for new chats]"):format(btn_y,
+	fs[#fs + 1] = ("button[0.3,%f;2.6,%f;skills_new;New skill]"):format(btn_y, INPUT_H_SMALL)
+	fs[#fs + 1] = "tooltip[skills_new;Write a skill of your own (only you see it)]"
+	fs[#fs + 1] = ("button[3.1,%f;6,%f;skills_default;Use these off-states for new chats]"):format(btn_y,
 		INPUT_H_SMALL)
 	fs[#fs + 1] = "tooltip[skills_default;New chat tabs start with the skills that are off here turned off]"
 	fs[#fs + 1] = ("button[15.2,%f;2.5,%f;skills_back;Back to chat]"):format(btn_y, INPUT_H_SMALL)
+	return table.concat(fs)
+end
+
+-- the skill editor (st.edit): a new skill, one of the player's own, or a copy of a global one
+local EDIT_FIELDS = {"name", "description", "keywords", "requires", "body", "script"}
+
+local function open_editor(name, skill_name)
+	local st = get_state(name)
+	-- the unsaved draft of the same skill (the window was closed with Esc)
+	if st.edit and st.edit.key == (skill_name or "") then
+		st.edit.confirm_delete = nil
+		st.view = "skill_edit"
+		return
+	end
+	local fields = skill_name and llm.skill_fields(name, skill_name)
+	local edit
+	if fields and llm.is_personal_skill(name, skill_name) then
+		edit = fields
+		edit.old_name = skill_name
+		edit.title = "Edit your skill '" .. skill_name .. "'"
+	elseif fields then
+		edit = fields
+		edit.title = "Customize '" .. skill_name .. "': your copy replaces it for you only"
+	else
+		edit = {name = skill_name or "", description = "", keywords = "", requires = "", body = "", script = ""}
+		edit.title = "New skill (only you see it)"
+	end
+	edit.key = skill_name or ""
+	st.edit = edit
+	st.view = "skill_edit"
+end
+
+local function editor_formspec(name)
+	local st = get_state(name)
+	local e = st.edit
+	local fs = {
+		"formspec_version[7]",
+		("size[%f,%f]"):format(W, H),
+		"style[edit_save;bgcolor=#2f6a3c]",
+		"style[edit_delete;bgcolor=#7a2a2a]",
+		("label[0.3,0.5;%s]"):format(esc(e.title)),
+	}
+	if e.preview then
+		local text, err = llm.preview_skill(e)
+		fs[#fs + 1] = ("label[0.3,1.1;%s]"):format(core.colorize("#9a9a9a",
+			esc("What the model gets when the skill is loaded (the list in the system prompt shows only "
+				.. "the name and the description):")))
+		fs[#fs + 1] = ("textarea[0.3,1.5;17.4,9.9;;;%s]"):format(esc(text or ""))
+		e.error = err
+	else
+		fs[#fs + 1] = ("field[0.3,1.3;4,0.7;edit_name;Name;%s]"):format(esc(e.name))
+		fs[#fs + 1] = ("field[4.5,1.3;7.4,0.7;edit_keywords;Keywords (comma separated: they select the skill "
+			.. "for a message);%s]"):format(esc(e.keywords))
+		fs[#fs + 1] = ("field[12.1,1.3;5.6,0.7;edit_requires;Required mods (comma separated);%s]"):format(
+			esc(e.requires))
+		fs[#fs + 1] = ("field[0.3,2.5;17.4,0.7;edit_description;Description (one line: which tasks it is "
+			.. "for; listed to the model);%s]"):format(esc(e.description))
+		fs[#fs + 1] = ("textarea[0.3,3.7;17.4,5.3;edit_body;Instructions (Markdown);%s]"):format(esc(e.body))
+		fs[#fs + 1] = ("textarea[0.3,9.5;17.4,1.9;edit_script;Helper script (optional Lua: global functions "
+			.. "build_script can call while the skill is loaded; '--' lines above a function describe it);%s]")
+			:format(esc(e.script))
+		for _, f in ipairs(EDIT_FIELDS) do
+			fs[#fs + 1] = ("field_close_on_enter[edit_%s;false]"):format(f)
+		end
+	end
+	if e.error then
+		fs[#fs + 1] = ("label[0.3,11.75;%s]"):format(core.colorize("#ff5555", esc(shorten(e.error, 150))))
+	end
+	local btn_y = INPUT_BOTTOM - INPUT_H_SMALL
+	fs[#fs + 1] = ("button[0.3,%f;2.4,%f;edit_save;Save]"):format(btn_y, INPUT_H_SMALL)
+	fs[#fs + 1] = ("button[2.9,%f;3,%f;edit_preview;%s]"):format(btn_y, INPUT_H_SMALL,
+		e.preview and "Back to editing" or "Preview")
+	if e.old_name then
+		fs[#fs + 1] = ("button[6.1,%f;3.2,%f;edit_delete;%s]"):format(btn_y, INPUT_H_SMALL,
+			e.confirm_delete and "Really delete?" or "Delete")
+		fs[#fs + 1] = ("tooltip[edit_delete;%s]"):format(esc(llm.skills[e.old_name]
+			and "Delete your copy: the original skill is used again" or "Delete this skill"))
+	end
+	fs[#fs + 1] = ("button[15.2,%f;2.5,%f;edit_cancel;Cancel]"):format(btn_y, INPUT_H_SMALL)
 	return table.concat(fs)
 end
 
@@ -303,9 +397,15 @@ end
 
 local function formspec(name)
 	local st = get_state(name)
-	if st.view == "skills" then
+	if st.view == "skill_edit" and st.edit then
+		return editor_formspec(name)
+	end
+	if st.view == "skills" or st.view == "skill_edit" then
 		local ss = skills_session(name)
-		if ss then return skills_formspec(name, ss) end
+		if ss then
+			st.view = "skills"
+			return skills_formspec(name, ss)
+		end
 		st.view = nil
 	end
 	local s, pdata = session.current(name)
@@ -490,10 +590,55 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 
 	if fields.quit then
 		st.open = false
+		if st.view == "skill_edit" and st.edit then
+			-- an unsaved skill stays: /llm skills edit, or the panel, opens it again
+			for _, f in ipairs(EDIT_FIELDS) do
+				if fields["edit_" .. f] then st.edit[f] = fields["edit_" .. f] end
+			end
+		end
 		st.view = nil -- /llm opens the chat again, not the skills panel
 		return true
 	end
 	if not core.check_player_privs(name, {llm = true}) then
+		return true
+	end
+
+	if st.view == "skill_edit" and st.edit then
+		local e = st.edit
+		for _, f in ipairs(EDIT_FIELDS) do
+			if fields["edit_" .. f] then e[f] = fields["edit_" .. f] end
+		end
+		if not fields.edit_delete then e.confirm_delete = nil end
+		if fields.edit_cancel then
+			st.edit = nil
+			st.view = "skills"
+		elseif fields.edit_preview then
+			e.preview = not e.preview
+			e.error = nil
+		elseif fields.edit_save then
+			local skill, err = llm.save_personal_skill(name, e, e.old_name)
+			if skill then
+				st.edit = nil
+				st.view = "skills"
+				st.skills_msg = ("Saved your skill '%s' (version %d). Chats that loaded it get the new text with "
+					.. "their next message."):format(skill.name, skill.version)
+			else
+				e.error = err
+			end
+		elseif fields.edit_delete and e.old_name then
+			if e.confirm_delete then
+				llm.delete_personal_skill(name, e.old_name)
+				st.skills_msg = "Deleted your skill '" .. e.old_name .. "'."
+					.. (llm.skills[e.old_name] and " The original is used again." or "")
+				st.edit = nil
+				st.view = "skills"
+			else
+				e.confirm_delete = true
+			end
+		else
+			return true
+		end
+		llm.show(name)
 		return true
 	end
 
@@ -519,11 +664,16 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 		if fields.skills_default then
 			local _, msg = session.save_skill_defaults(name, ss)
 			st.skills_msg = msg
+		elseif fields.skills_new then
+			open_editor(name)
 		end
 		for field in pairs(fields) do
 			local id, i = field:match("^sk_(%a+)_(%d+)$")
 			local skill = i and st.skills_rows and st.skills_rows[tonumber(i)]
-			if skill then
+			if skill and id == "edit" then
+				open_editor(name, skill)
+				break
+			elseif skill then
 				local _, msg = session.set_skill_state(name, ss, skill, id)
 				st.skills_msg = msg
 				break
@@ -627,10 +777,10 @@ core.register_on_leaveplayer(function(player)
 end)
 
 core.register_chatcommand("llm", {
-	params = "[message] | skills [load|unload|off|auto <name>] | task <instructions>",
+	params = "[message] | skills [load|unload|off|auto <name>] | skills edit [name] | task <instructions>",
 	description = "Open the LLM chat assistant (optionally sending a message); skills: list, load, unload, turn "
-		.. "off or back to auto the skills of the current chat; task: start a background subtask of the current "
-		.. "chat in a new tab",
+		.. "off or back to auto the skills of the current chat, or write and edit your own; task: start a "
+		.. "background subtask of the current chat in a new tab",
 	privs = {llm = true},
 	func = function(name, param)
 		if not core.get_player_by_name(name) then
@@ -643,8 +793,16 @@ core.register_chatcommand("llm", {
 		if task then
 			return llm.subtask.start_background(name, task)
 		end
+		local edit_name = param:match("^skills%s+edit%s+([%w_%-]+)$")
 		if param == "skills" then
 			return true, session.skills_list(name, session.current(name))
+		elseif edit_name or param == "skills edit" then
+			local st = get_state(name)
+			st.skills_uid = session.current(name).uid
+			st.skills_msg = nil
+			open_editor(name, edit_name)
+			llm.show(name)
+			return true
 		elseif skill and (sub_cmd == "load" or sub_cmd == "unload") then
 			local s = session.current(name)
 			if sub_cmd == "load" then

@@ -296,6 +296,27 @@ The same from the chat:
 
 Only these exact forms are commands; any other text after `/llm` is sent as a message.
 
+### Your own skills
+
+Every player with `llm` can write skills in game, which only they see. In the Skills panel:
+
+* **New skill** opens the editor: name, keywords, required mods, a one-line description (what the model sees in the
+  skill list), the instructions, and an optional helper script (the same as the `lua helpers` block of a skill file).
+  **Preview** shows exactly what the model gets. Errors, such as Lua syntax errors in the helper script, are shown
+  when you save.
+* **Customize** on a built-in, world or mod skill makes your own copy under the same name, which replaces the original
+  for you only. Deleting the copy brings the original back.
+* **Edit** changes one of your skills; you can rename or delete it there.
+
+`/llm skills edit [name]` opens the editor directly. A player can have up to 30 skills, each with at most 6000 bytes
+of text and helper script. They are kept in the mod storage, not in files.
+
+A chat keeps the text a skill had when it was loaded. When you change a skill that a chat has loaded, that chat's
+next message carries the new version with a note that it replaces the earlier one. The skill's helper functions
+change right away.
+
+### Skill files
+
 Skill files are Markdown with a header, read at startup from `<modpath>/skills/*.md` and `<worldpath>/llm_skills/*.md`
 (world files replace built-in skills of the same name):
 
