@@ -131,7 +131,7 @@ local function lay_track(playername, args)
 	local slope = args.slope or "gentle"
 	local ramp_variants = RAMPS[slope]
 	if not ramp_variants then util.fail("'slope' must be gentle or steep") end
-	local clearance = util.int(args.clearance, "clearance", 0, 0, 6)
+	local clearance = util.int(args.clearance, "clearance", 3, 0, 6)
 	local bed = args.bed ~= nil and util.build_node(args.bed, "bed") or nil
 
 	local from = util.pos(args.from, "from")
@@ -239,13 +239,28 @@ local function lay_track(playername, args)
 		return res
 	end
 
-	-- clearance above, bed below, then the track (one undo step)
-	local extra = {}
+	-- clearance, bed below, then the track (one undo step). A wagon stops at any node advtrains collides
+	-- with in the 3x3 box around its track node from track level to 2 above (wagons.lua), so the profile is
+	-- the track node's 8 neighbours from track level up and the column above the track. Neighbours that
+	-- don't stop trains (platforms, signals, other tracks, plants) stay.
+	local extra, seen = {}, {}
+	local function clear(p, any)
+		local h = core.hash_node_position(p)
+		if at[h] or seen[h] then return end
+		local node = core.get_node(p)
+		if node.name == "air" or (not any and not advtrains.train_collides(node)) then return end
+		seen[h] = true
+		extra[#extra + 1] = {pos = p, name = "air"}
+	end
 	for _, t in ipairs(track) do
-		for dy = 1, clearance do
-			local p = vector.offset(t.pos, 0, dy, 0)
-			if not at[core.hash_node_position(p)] and core.get_node(p).name ~= "air" then
-				extra[#extra + 1] = {pos = p, name = "air"}
+		for dy = 1, clearance do clear(vector.offset(t.pos, 0, dy, 0), true) end
+		if clearance > 0 then
+			for dx = -1, 1 do
+				for dz = -1, 1 do
+					if dx ~= 0 or dz ~= 0 then
+						for dy = 0, clearance do clear(vector.offset(t.pos, dx, dy, dz), false) end
+					end
+				end
 			end
 		end
 		if bed then
@@ -328,7 +343,9 @@ llm.register_tool("lay_track", {
 			bed = {type = "string", description = "node put under every track node, e.g. default:gravel"},
 			clearance = {
 				type = "integer",
-				description = "nodes cleared to air above the track (0-6, default 0; 3 for cuttings and tunnels)",
+				description = "height of the 3 wide profile kept free for trains: nodes above the track and "
+					.. "blocking nodes beside it (from track level up) become air (0-6, default 3; 0 only "
+					.. "when the space is known to be free)",
 			},
 			track = {type = "string", description = "track type, default advtrains:dtrack"},
 			dry_run = {type = "boolean", description = "only plan and return the route, place nothing"},

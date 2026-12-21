@@ -153,6 +153,48 @@ mtt.register("lay_track: height difference with ramps", function(callback)
 	callback()
 end)
 
+mtt.register("lay_track: clearance cuts the 3x3 profile through a hill", function(callback)
+	-- a stone hill over the line and a platform edge beside it (advtrains registers its platforms only when
+	-- default loaded first)
+	local platform
+	for name, def in pairs(core.registered_nodes) do
+		if (def.groups.platform or 0) > 0 then platform = name break end
+	end
+	local nodes = {}
+	for dx = -33, -27 do
+		for dy = 0, 5 do
+			for dz = 0, 10 do nodes[#nodes + 1] = {pos = at(dx, dy, dz), name = "default:stone"} end
+		end
+	end
+	if platform then nodes[#nodes + 1] = {pos = at(-31, 0, 5), name = platform, param2 = 1} end
+	llm.vm.set_list(NAME, nodes)
+	local res = lay({from = at(-30, 0, -2), to = at(-30, 0, 12)})
+	assert(#res.open_ends == 2, dump(res))
+	for dz = 0, 10 do
+		for dx = -1, 1 do
+			for dy = 0, 3 do
+				local p = at(-30 + dx, dy, dz)
+				local name = core.get_node(p).name
+				if dx == 0 and dy == 0 then
+					assert(name:find("^advtrains:dtrack"), core.pos_to_string(p) .. " " .. name)
+				elseif platform and dx == -1 and dy == 0 and dz == 5 then
+					assert(name == platform, "platform removed: " .. name)
+				else
+					assert(name == "air", ("%s not cleared: %s"):format(core.pos_to_string(p), name))
+				end
+			end
+		end
+		-- outside the profile the hill stays
+		assert(core.get_node(at(-32, 1, dz)).name == "default:stone")
+		assert(core.get_node(at(-30, 4, dz)).name == "default:stone")
+	end
+	-- clearance = 0 leaves everything
+	llm.undo.undo(NAME, 1)
+	lay({from = at(-30, 0, -2), to = at(-30, 0, 12), clearance = 0})
+	assert(core.get_node(at(-29, 0, 5)).name == "default:stone")
+	callback()
+end)
+
 mtt.register("lay_track: branch from a switch", function(callback)
 	local nodes = {}
 	for dz = 0, 10 do

@@ -377,8 +377,9 @@ With [advtrains](https://content.luanti.org/packages/orwell/advtrains/) installe
   45 degree curves (two curve nodes joined by a knight's step) and ramps for the height difference (`slope`: gentle,
   3 nodes per height, or steep, 2). It continues an existing track whose open end is at or next to `from` (switch
   branches included) and joins one at `to`; otherwise `start_heading` / `end_heading` fix the direction. `via`
-  points shape the route, existing tracks are avoided, `bed` puts a node under the track, `clearance` clears the
-  space above it and `dry_run` only plans. The route is an A* search over position, heading and turn state
+  points shape the route, existing tracks are avoided, `bed` puts a node under the track, `clearance` (default 3)
+  clears the profile wagons collide with: the nodes above the track and the solid nodes in the 3x3 around it from
+  track level up (platforms, signals and other tracks stay), and `dry_run` only plans. The route is an A* search over position, heading and turn state
   (`compat/advtrains_route.lua`); the nodes are looked up from advtrains' own connection tables and written
   through the build writer (protection, undo, node database). The result lists the segments, ramps and the open
   ends of the new line.

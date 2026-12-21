@@ -13,7 +13,12 @@ runs, 45 degree curves and ramps for the height difference of the two points. It
 - via points shape the route (around buildings, along a valley); a line is max 512 nodes per call.
 - slope: gentle (3 nodes per height, default) or steep (2). Ramps need straight north/south/east/west
   nodes: for a big height difference make the line long and straight there, or build an embankment.
-- bed (e.g. default:gravel) goes under every track node; clearance=3 cuts through hills and tunnels.
+- bed (e.g. default:gravel) goes under every track node.
+- Trains need a free profile 3 wide and 3 high: a wagon stops at any solid node in the 3x3 around its
+  track node, from track level to 2 above (only platforms, signals and other tracks may be there).
+  lay_track clears it (clearance, default 3: the nodes above the track and solid nodes beside it), so
+  keep it free afterwards: no walls, pillars, fences, lamps, roof or floor within 1 node of the track
+  from track level to 3 above. Leave clearance at 3 unless the line runs through open air.
 - dry_run=true plans without placing: check the segments first for long or tricky lines.
 Plan the line on the terrain first (get_surface_height / get_heightmap along it): set from/to y to the
 ground or to the bridge/tunnel level you want; fill embankments and build bridge pillars with the normal
@@ -41,17 +46,26 @@ at (x+3,z+5), placer at (x+1,z+2) and (x+2,z+3). Tell the player where the switc
 by right-click.
 
 ## Stations
-- Platforms: search_items "platform" (advtrains:platform_high_<material>, platform_low_<material>, _45
-  variants for diagonal track). Place them in the row next to the track, at the track's height (the y of
-  the track node), with facing toward the track. high = flush with train floors, low = lower edge.
-- A station: a straight section (at least 10-20 nodes for a train), platforms on one or both sides,
-  a roof (keep 3-4 nodes clear above the track), stairs or a path to the platforms, lights.
+- Platform edge: search_items "platform" (advtrains:platform_high_<material>, platform_low_<material>,
+  _45 variants for diagonal track). These nodes only go in the ONE row directly next to the track, at the
+  track's height (the y of the track node), with facing toward the track: they are what lets players get
+  on and off (leaving the train puts the player on the floor 2 nodes from the track). Never fill the rest
+  of the platform with them.
+- Platform floor: everything behind the edge row is normal building nodes with the same top height:
+  full nodes at track height behind platform_high (e.g. default:stonebrick for
+  platform_high_stonebrick), slabs at track height behind platform_low. Usually 3-5 rows deep, then a
+  wall, railing or the station building.
+- A station: a straight section (at least 10-20 nodes for a train), a platform (edge row + floor) on
+  one or both sides, a roof at least 4 above the track and with its pillars at least 2 nodes from the
+  track (on the platform floor, not the edge row), stairs or a path to the platforms, lights.
 - Terminus: bumper at the end of the track.
 
 ## Check
 - lay_track's open_ends: only the free ends of the line should be listed. Anything else (skipped
   protected nodes, a track in the way) needs fixing.
 - render_view from the top shows the line; get_node tells the variant.
+- After building next to a line (stations, bridges, tunnels): get_area over the 3 wide, 3 high profile along
+  it; anything solid there except platform edge nodes stops the trains.
 
 ## Trains
 Only when the player asks for a train: list_wagons, then place_train with the wagon names front first (a
