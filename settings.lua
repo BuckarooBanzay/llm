@@ -30,7 +30,7 @@ function llm.config()
 		url = url,
 		api_key = (s:get("llm.api_key") or ""):trim(),
 		model = (s:get("llm.model") or ""):trim(),
-		max_tool_iterations = num("llm.max_tool_iterations", 50),
+		max_tool_iterations = num("llm.max_tool_iterations", 100),
 		max_tokens = num("llm.max_tokens", 0),
 		temperature = num("llm.temperature", -1),
 		reasoning_effort = (s:get("llm.reasoning_effort") or ""):trim():lower(),

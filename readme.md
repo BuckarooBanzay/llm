@@ -48,7 +48,7 @@ Then configure the endpoint in `minetest.conf`, or with `/set` at runtime:
 | `llm.endpoint` | `https://api.openai.com/v1` | API base URL; `/chat/completions` is appended |
 | `llm.api_key` | | Bearer token (leave empty for local servers) |
 | `llm.model` | | Model name, e.g. `gpt-4o-mini`, `qwen2.5:14b` |
-| `llm.max_tool_iterations` | 50 | Maximum tool-call rounds per message |
+| `llm.max_tool_iterations` | 100 | Maximum tool-call rounds per message |
 | `llm.max_tokens` | 0 | 0 = server default |
 | `llm.temperature` | -1 | -1 = server default |
 | `llm.reasoning_effort` | | `reasoning_effort` for reasoning models (e.g. `low`, `high`, `max`; the accepted values depend on the model), empty = not sent |
