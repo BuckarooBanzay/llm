@@ -223,6 +223,11 @@ local function system_prompt(playername, s, reloaded, hidden)
 		extras[#extras + 1] = "- When the player refers to 'the region' or 'the selection', read it with "
 			.. "get_worldedit_region."
 	end
+	if has_tool("load_schematic") then
+		extras[#extras + 1] = "- Repeated parts (modules, lamp posts, rooms): build one, save it with save_schematic and "
+			.. "place copies with load_schematic (as saved, no rotation). Check a schematic's size with "
+			.. "inspect_schematic before placing it."
+	end
 	if has_tool("run_lua") then
 		extras[#extras + 1] = "- run_lua is unsandboxed: use it only when no other tool can do the job; its direct "
 			.. "core.* calls cannot be undone."
