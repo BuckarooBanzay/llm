@@ -103,6 +103,19 @@ local function lay(args)
 	return llm.tools.lay_track.func(NAME, args)
 end
 
+-- test wagons (registered only while testing)
+advtrains.register_wagon("llm:spec_loco", {
+	mesh = "advtrains_subway_wagon.b3d", textures = {"advtrains_wagon_placeholder.png"},
+	drives_on = {default = true}, max_speed = 10, wagon_span = 2, is_locomotive = true,
+	seats = {{name = "1", attach_offset = {x = 0, y = 0, z = 0}, view_offset = {x = 0, y = 0, z = 0}, group = "dstand"}},
+	seat_groups = {dstand = {name = "Driver Stand", driving_ctrl_access = true}},
+	assign_to_seat_group = {"dstand"},
+}, "Spec locomotive", "advtrains_wagon_placeholder.png", true)
+advtrains.register_wagon("llm:spec_wagon", {
+	mesh = "advtrains_subway_wagon.b3d", textures = {"advtrains_wagon_placeholder.png"},
+	drives_on = {default = true}, max_speed = 10, wagon_span = 2.5, has_inventory = true,
+}, "Spec freight wagon", "advtrains_wagon_placeholder.png", true)
+
 local function in_ndb(pos)
 	return advtrains.ndb.get_node_raw(pos) ~= nil
 end
@@ -166,3 +179,80 @@ mtt.register("lay_track: undo removes it from the track database", function(call
 	assert(core.get_node(at(50, 0, 65)).name == "air" and not in_ndb(at(50, 0, 65)))
 	callback()
 end)
+
+mtt.register("list_wagons", function(callback)
+	local res = llm.tools.list_wagons.func(NAME, {filter = "spec"})
+	assert(#res.wagons == 2, dump(res))
+	local loco = res.wagons[1]
+	assert(loco.name == "llm:spec_loco" and loco.locomotive and loco.driver_stand and loco.length == 2, dump(loco))
+	assert(res.wagons[2].freight and res.wagons[2].length == 2.5)
+	callback()
+end)
+
+mtt.register("place_train and remove_train", function(callback)
+	core.set_player_privs(NAME, {llm = true, track_builder = true, train_operator = true})
+	local line = lay({from = at(70, 0, 50), to = at(70, 0, 65), start_heading = "north"})
+	assert(#line.open_ends == 2)
+	local place = llm.tools.place_train.func
+	-- 2 + 2.5 + 2.5 = 7 nodes: does not fit behind z=53 when facing north
+	local ok, err = pcall(place, NAME, {pos = at(70, 0, 53), wagons = {"llm:spec_loco", "llm:spec_wagon",
+		"llm:spec_wagon"}, facing = "north"})
+	assert(not ok and tostring(err):find("only 3 nodes"), tostring(err))
+	-- without facing it picks the direction with room behind
+	local res = place(NAME, {pos = at(70, 0, 53), wagons = {"llm:spec_loco", "llm:spec_wagon", "llm:spec_wagon"}})
+	assert(res.train_id and res.facing == "south" and res.wagons == 3, dump(res))
+	assert(vector.equals(res.rear, at(70, 0, 60)), dump(res.rear))
+	local train = advtrains.trains[res.train_id]
+	assert(train and #train.trainparts == 3)
+	-- no second train on the same track
+	ok, err = pcall(place, NAME, {pos = at(70, 0, 55), wagons = {"llm:spec_loco"}})
+	assert(not ok and tostring(err):find("already a train"), tostring(err))
+	-- unknown wagon, no track
+	assert(not pcall(place, NAME, {pos = at(70, 0, 62), wagons = {"llm:nope"}}))
+	assert(not pcall(place, NAME, {pos = at(75, 0, 55), wagons = {"llm:spec_loco"}}))
+
+	-- someone else's train can't be removed
+	local wid = advtrains.trains[res.train_id].trainparts[1]
+	advtrains.wagons[wid].owner = "someone"
+	ok, err = pcall(llm.tools.remove_train.func, NAME, {train_id = res.train_id})
+	assert(not ok and tostring(err):find("only its owners"), tostring(err))
+	advtrains.wagons[wid].owner = NAME
+
+	-- after some server steps the train is initialized and occupies the track up to its rear
+	core.after(1, function()
+		local t = advtrains.trains[res.train_id]
+		assert(t and not t.no_step, "train disabled")
+		assert(advtrains.occ.get_trains_at(at(70, 0, 59))[res.train_id], "rear not occupied")
+		local removed = llm.tools.remove_train.func(NAME, {pos = at(70, 0, 59)})
+		assert(removed.removed_train == res.train_id and removed.wagons == 3, dump(removed))
+		assert(not advtrains.trains[res.train_id] and not advtrains.wagons[wid])
+		callback()
+	end)
+end)
+
+mtt.register("a train drives along a lay_track line (curves and ramps)", {
+	timeout = 40,
+	func = function(callback)
+		local line = lay({from = at(100, 0, 0), to = at(130, 2, 40), start_heading = "north", end_heading = "east"})
+		assert(#line.open_ends == 2 and line.ramps == 2, dump(line))
+		local res = llm.tools.place_train.func(NAME, {pos = at(100, 0, 4), wagons = {"llm:spec_loco"}, facing = "north"})
+		local train = advtrains.trains[res.train_id]
+		advtrains.atc.train_set_command(train, "S10", true)
+		local tries = 0
+		local function check()
+			tries = tries + 1
+			local t = advtrains.trains[res.train_id]
+			local front = advtrains.round_vector_floor_y(advtrains.path_get(t, math.floor(t.index)))
+			if vector.distance(front, at(130, 2, 40)) <= 2 and t.velocity == 0 then
+				llm.tools.remove_train.func(NAME, {train_id = res.train_id})
+				return callback()
+			end
+			if tries > 30 then
+				error(("the train stopped at %s (velocity %s), the line ends at %s"):format(core.pos_to_string(front),
+					tostring(t.velocity), core.pos_to_string(at(130, 2, 40))))
+			end
+			core.after(1, check)
+		end
+		core.after(1, check)
+	end,
+})

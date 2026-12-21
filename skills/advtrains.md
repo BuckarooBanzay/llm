@@ -1,6 +1,6 @@
 ---
 name: advtrains
-description: Railways with advtrains: track lines, curves, switches, slopes, bumpers, stations and platforms
+description: Railways with advtrains: track lines, curves, switches, slopes, bumpers, stations, platforms and trains
 keywords: train, railway, railroad, rail, track, station, platform, tram, subway, metro, advtrains, locomotive
 requires: advtrains
 ---
@@ -52,4 +52,10 @@ by right-click.
 - lay_track's open_ends: only the free ends of the line should be listed. Anything else (skipped
   protected nodes, a track in the way) needs fixing.
 - render_view from the top shows the line; get_node tells the variant.
-- Trains: the player places wagons from the inventory on the track; tell them where the line starts.
+
+## Trains
+Only when the player asks for a train: list_wagons, then place_train with the wagon names front first (a
+locomotive or a wagon with driver_stand at the front) on a straight part of a line. The wagons take their
+length in track nodes behind pos; facing is the direction the front points. Trains stand still until the
+player drives them. undo does not remove trains: remove_train does (by train_id or position). Placing and
+removing trains needs the train_operator privilege.

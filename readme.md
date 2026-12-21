@@ -245,7 +245,7 @@ mesecons installed), `scifi` (sliding doors, windows and lights of scifi_nodes; 
 `factory_bridges` (steel catwalks, stairs, caged ladders and trapdoors; only with factory_bridges installed),
 `moreblocks` (slope roofs with hips and valleys, trim; only with moreblocks installed), `unifieddyes` (colored
 furniture and blocks; only with unifieddyes installed), `elevator` (elevators between floors; only with the elevator
-mod installed) and `advtrains` (railways: track lines, curves, switches, slopes, stations; only with
+mod installed) and `advtrains` (railways: track lines, curves, switches, slopes, stations, trains; only with
 [advtrains](#advtrains) installed). The system prompt lists only their names
 and descriptions, so it stays the same and cacheable; the model reads a skill's text with the `load_skill` tool when a
 task matches. A skill stays loaded for the whole chat: when the history is trimmed (`llm.max_history`), skills loaded
@@ -379,6 +379,11 @@ With [advtrains](https://content.luanti.org/packages/orwell/advtrains/) installe
   (`compat/advtrains_route.lua`); the nodes are looked up from advtrains' own connection tables and written
   through the build writer (protection, undo, node database). The result lists the segments, ramps and the open
   ends of the new line.
+* `list_wagons` lists the wagon types (locomotive, driver stand, seats, freight, length, max speed). `place_train`
+  (needs `train_operator`) puts a train of those wagons, front first, on a track: the front at `pos`, the wagons
+  behind it on the track, which must be long enough and free of other trains; `facing` picks the direction, by
+  default the one with room behind and the longer track ahead. Trains are not covered by `undo`: `remove_train`
+  removes one (by id or a position it stands on; own trains only, all with `train_admin`, not with players aboard).
 
 ## Tests
 

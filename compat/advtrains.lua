@@ -69,3 +69,4 @@ end)
 local MP = core.get_modpath("llm") .. "/compat"
 dofile(MP .. "/advtrains_route.lua")
 dofile(MP .. "/advtrains_track.lua")
+dofile(MP .. "/advtrains_train.lua")
