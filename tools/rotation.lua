@@ -133,7 +133,9 @@ local function is_thin(name, def)
 		end
 		if x1 > x2 then
 			c = false
-		elseif x2 - x1 >= 0.99 and z2 - z1 <= 0.5 then
+		-- only a centred slab: a half-depth node on one side (advtrains platform_high) has a front, and
+		-- 'along' would give the same param2 for both sides
+		elseif x2 - x1 >= 0.99 and z2 - z1 <= 0.5 and math.abs(z1 + z2) <= 0.25 then
 			c = "x"
 		elseif panel == "x" and z2 - z1 <= 0.65 or panel == "z" and x2 - x1 <= 0.65 then
 			c = panel

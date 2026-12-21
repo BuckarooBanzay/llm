@@ -195,6 +195,22 @@ mtt.register("lay_track: clearance cuts the 3x3 profile through a hill", functio
 	callback()
 end)
 
+mtt.register("platform edges face the track on every side", function(callback)
+	-- platform_high is a half-depth box on one side: it needs facing, not along
+	local want = {south = 0, west = 1, north = 2, east = 3}
+	for name, def in pairs(core.registered_nodes) do
+		if (def.groups.platform or 0) > 0 and def.paramtype2 == "facedir" then
+			assert(not llm.rotation.thin_axis(name), name .. " is treated as thin")
+			for facing, p2 in pairs(want) do
+				local got = llm.rotation.param2(name, {facing = facing})
+				assert(got == p2, ("%s facing %s: param2 %d, want %d"):format(name, facing, got, p2))
+				assert(llm.rotation.label(name, p2) == "facing=" .. facing, llm.rotation.label(name, p2))
+			end
+		end
+	end
+	callback()
+end)
+
 mtt.register("lay_track: branch from a switch", function(callback)
 	local nodes = {}
 	for dz = 0, 10 do
