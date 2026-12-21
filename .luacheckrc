@@ -11,6 +11,7 @@ read_globals = {
 	"vector", "ItemStack", "VoxelArea", "dump", "dump2",
 	"worldedit",
 	"advtrains",
+	"mtt",
 	string = {fields = {"split", "trim"}},
 	table = {fields = {"copy", "indexof"}},
 	math = {fields = {"round"}},

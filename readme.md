@@ -370,6 +370,21 @@ With [advtrains](https://content.luanti.org/packages/orwell/advtrains/) installe
   stop and detector rails set up metadata in their own placement code and still need their placer.
 * Placers used more than about `active_block_range` mapblocks away from the player only update the database; the
   node appears when its mapblock is loaded again (advtrains does this, not the mod).
+* `lay_track` (needs `track_builder`) plans and builds a whole line from `from` to `to`: straight and diagonal runs,
+  45 degree curves (two curve nodes joined by a knight's step) and ramps for the height difference (`slope`: gentle,
+  3 nodes per height, or steep, 2). It continues an existing track whose open end is at or next to `from` (switch
+  branches included) and joins one at `to`; otherwise `start_heading` / `end_heading` fix the direction. `via`
+  points shape the route, existing tracks are avoided, `bed` puts a node under the track, `clearance` clears the
+  space above it and `dry_run` only plans. The route is an A* search over position, heading and turn state
+  (`compat/advtrains_route.lua`); the nodes are looked up from advtrains' own connection tables and written
+  through the build writer (protection, undo, node database). The result lists the segments, ramps and the open
+  ends of the new line.
+
+## Tests
+
+Integration tests use [mtt](https://github.com/BuckarooBanzay/mtt): enable the `mtt` mod in a world with
+advtrains and minetest_game and start a server with `mtt_enable = true` and `mtt_filter = llm` (singlenode
+mapgen). It runs the tests and exits with code 0 on success.
 
 ## License
 

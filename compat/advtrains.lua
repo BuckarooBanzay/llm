@@ -65,3 +65,7 @@ core.register_on_mods_loaded(function()
 		end
 	end
 end)
+
+local MP = core.get_modpath("llm") .. "/compat"
+dofile(MP .. "/advtrains_route.lua")
+dofile(MP .. "/advtrains_track.lua")
