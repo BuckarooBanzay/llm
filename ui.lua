@@ -9,9 +9,13 @@ local CHARS_PER_LINE = 100  -- conservative estimate for TEXT_W
 local PARA_H = 0.55       -- height of a line after a hard line break
 local WRAP_H = 0.4        -- height of a soft-wrapped continuation line
 local MAX_RENDERED = 80     -- most recent messages shown
+local INPUT_BOTTOM = 12.8   -- bottom edge of the prompt input
+local INPUT_H_SMALL = 0.8   -- one-line prompt field
+local INPUT_H_BIG = 2.6     -- expanded multi-line prompt textarea
 local SCROLL_FACTOR = 0.1
 
-local state = {} -- playername -> {open = bool, follow = bool, scroll = n, scroll_max = n}
+local state = {} -- playername -> {open = bool, follow = bool, scroll = n, scroll_max = n,
+--                                  input_big = bool, draft = string}
 
 local function get_state(name)
 	local st = state[name]
@@ -239,8 +243,13 @@ local function formspec(name)
 	fs[#fs + 1] = "tooltip[close_session;Delete this chat session]"
 	fs[#fs + 1] = "tooltip[clear;Clear the history of this chat session]"
 
+	-- the expanded prompt input takes its room from the history
+	local input_h = st.input_big and INPUT_H_BIG or INPUT_H_SMALL
+	local input_y = INPUT_BOTTOM - input_h
+	local hist_full_h = HIST_H - (input_h - INPUT_H_SMALL)
+
 	-- plan checklist, above the history
-	local hist_y, hist_h = HIST_Y, HIST_H
+	local hist_y, hist_h = HIST_Y, hist_full_h
 	if s.plan then
 		local bw = 1.6
 		fs[#fs + 1] = ("hypertext[%f,%f;%f,%f;plan;%s]"):format(HIST_X, HIST_Y + 0.1, HIST_W + 0.3 - bw,
@@ -256,7 +265,7 @@ local function formspec(name)
 				HIST_W + 0.2, list_h - 0.05, esc(markup))
 			h = h + list_h
 		end
-		hist_y, hist_h = HIST_Y + h + 0.05, HIST_H - h - 0.05
+		hist_y, hist_h = HIST_Y + h + 0.05, hist_full_h - h - 0.05
 	end
 
 	-- history
@@ -305,17 +314,29 @@ local function formspec(name)
 		local gap = 0.15
 		local bw = math.min(5, (W - 0.6 - gap * (#options - 1)) / #options)
 		for i, o in ipairs(options) do
-			fs[#fs + 1] = ("button[%f,11.35;%f,0.55;%s;%s]"):format(0.3 + (i - 1) * (bw + gap), bw, "opt" .. i,
-				esc(o))
+			fs[#fs + 1] = ("button[%f,%f;%f,0.55;%s;%s]"):format(0.3 + (i - 1) * (bw + gap), input_y - 0.65, bw,
+				"opt" .. i, esc(o))
 		end
 	else
 		if s.waiting then status = "waiting for your answer" end
 		local color = status == "error" and "#ff5555" or (s.waiting and "#66d9ef" or "#e6db74")
-		fs[#fs + 1] = ("label[0.3,11.65;%s]"):format(core.colorize(color, esc(status)))
+		fs[#fs + 1] = ("label[0.3,%f;%s]"):format(input_y - 0.35, core.colorize(color, esc(status)))
 	end
-	fs[#fs + 1] = "field[0.3,12;14.9,0.8;input;;]"
-	fs[#fs + 1] = "field_close_on_enter[input;false]"
-	fs[#fs + 1] = ("button[15.4,12;2.3,0.8;send;%s]"):format(s.busy and "Busy…" or "Send")
+	local draft = esc(st.draft or "")
+	if st.input_big then
+		-- Enter adds a line here, so only the Send button sends
+		fs[#fs + 1] = ("textarea[0.3,%f;14.3,%f;input;;%s]"):format(input_y, input_h, draft)
+	else
+		fs[#fs + 1] = ("field[0.3,%f;14.3,%f;input;;%s]"):format(input_y, input_h, draft)
+		fs[#fs + 1] = "field_close_on_enter[input;false]"
+	end
+	local btn_y = INPUT_BOTTOM - INPUT_H_SMALL
+	fs[#fs + 1] = ("button[14.75,%f;0.55,%f;input_toggle;%s]"):format(btn_y, INPUT_H_SMALL,
+		st.input_big and "v" or "^")
+	fs[#fs + 1] = ("tooltip[input_toggle;%s]"):format(st.input_big
+		and "Back to a one-line input (Enter sends)"
+		or "Multi-line input (Enter adds a line, send with the button)")
+	fs[#fs + 1] = ("button[15.4,%f;2.3,%f;send;%s]"):format(btn_y, INPUT_H_SMALL, s.busy and "Busy…" or "Send")
 	fs[#fs + 1] = "set_focus[input;true]"
 
 	return table.concat(fs)
@@ -359,6 +380,11 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 
 	local s, pdata = session.current(name)
 
+	-- keep what was typed so far: a redraw would otherwise empty the input
+	if fields.input then
+		st.draft = fields.input
+	end
+
 	-- an ask_user option button: its text is the answer
 	local option
 	if s.waiting and s.waiting.options then
@@ -369,7 +395,7 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 
 	-- scrollbar movement: remember position, no redraw
 	if fields.hist and not (fields.send or fields.key_enter_field or fields.rename or fields.clear
-			or fields.close_session or fields.stop or fields.plan_toggle or option) then
+			or fields.close_session or fields.stop or fields.plan_toggle or fields.input_toggle or option) then
 		local value = tonumber(fields.hist:match(":(%d+)"))
 		local tab = tonumber(fields.tabs)
 		if value and (not tab or tab == pdata.current) then
@@ -400,7 +426,9 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 		if text:trim() ~= "" then
 			st.follow = true
 			local ok, err = session.send(name, s, text)
-			if not ok and err then
+			if ok then
+				st.draft = nil
+			elseif err then
 				s.status = err
 			end
 		end
@@ -410,6 +438,8 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 			s.title = title:sub(1, 40)
 			session.save(name)
 		end
+	elseif fields.input_toggle then
+		st.input_big = not st.input_big
 	elseif fields.plan_toggle then
 		st.plan_open = not st.plan_open
 	elseif fields.stop then
