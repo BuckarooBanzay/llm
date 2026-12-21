@@ -246,8 +246,9 @@ mesecons installed), `scifi` (sliding doors, windows and lights of scifi_nodes; 
 `moreblocks` (slope roofs with hips and valleys, trim; only with moreblocks installed), `unifieddyes` (colored
 furniture and blocks; only with unifieddyes installed), `elevator` (elevators between floors; only with the elevator
 mod installed), `advtrains` (railways: track lines, curves, switches, slopes, stations, trains; only with
-[advtrains](#advtrains) installed) and `pipeworks` (item tubes, sorting, filter injectors, water pipes; only with
-[pipeworks](#pipeworks) installed). The system prompt lists only their names
+[advtrains](#advtrains) installed), `pipeworks` (item tubes, sorting, filter injectors, water pipes; only with
+[pipeworks](#pipeworks) installed) and `technic` (power networks: cables, switching stations, generators, batteries,
+machines; only with [technic](#technic) installed). The system prompt lists only their names
 and descriptions, so it stays the same and cacheable; the model reads a skill's text with the `load_skill` tool when a
 task matches. A skill stays loaded for the whole chat: when the history is trimmed (`llm.max_history`), skills loaded
 in the dropped messages are added to the system prompt instead.
@@ -399,10 +400,24 @@ With [pipeworks](https://content.luanti.org/packages/VanessaE/pipeworks/) instal
 * Filter injectors, node breakers, deployers, dispensers and teleport tubes store their owner (and the wielders
   their facing) when placed: the build tools send them to `place_item`.
 
+### technic
+
+With [technic](https://content.luanti.org/packages/RealBadAngel/technic/) installed (`compat/technic.lua`):
+
+* Cables, machines and switching stations written or removed by any build tool or by `undo` drop technic's cached
+  power networks around them; the switching station rebuilds its network within a second, as technic itself does
+  when a cable in the middle of a network is dug. A switching station written without its `on_construct` gets its
+  node timer started. (Node timers, and with them the networks, only run in active blocks near a player.)
+* `technic_network_info` takes the position of a cable, machine or switching station and reports the network read
+  from the world (tier, cables, switching stations, machines with their role and status text) and, once it runs,
+  supply, demand and battery charge from technic's cache, with the problems found: no switching station, a
+  station without a cable below it, a machine touching no cable of its tier, overload, no producer, demand above
+  supply.
+
 ## Tests
 
 Integration tests use [mtt](https://github.com/BuckarooBanzay/mtt): enable the `mtt` mod in a world with
-advtrains, pipeworks and minetest_game and start a server with `mtt_enable = true` and `mtt_filter = llm` (singlenode
+advtrains, pipeworks, technic and minetest_game and start a server with `mtt_enable = true` and `mtt_filter = llm` (singlenode
 mapgen). It runs the tests and exits with code 0 on success.
 
 ## License

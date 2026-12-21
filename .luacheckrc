@@ -13,6 +13,7 @@ read_globals = {
 	"worldedit",
 	"mtt",
 	"pipeworks",
+	"technic",
 	string = {fields = {"split", "trim"}},
 	table = {fields = {"copy", "indexof"}},
 	math = {fields = {"round"}},

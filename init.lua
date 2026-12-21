@@ -23,6 +23,9 @@ end
 if core.get_modpath("pipeworks") then
 	dofile(MP .. "/compat/pipeworks.lua")
 end
+if core.get_modpath("technic") then
+	dofile(MP .. "/compat/technic.lua")
+end
 
 if core.get_modpath("mtt") and mtt.enabled then
 	if core.get_modpath("advtrains") then
@@ -30,6 +33,9 @@ if core.get_modpath("mtt") and mtt.enabled then
 	end
 	if core.get_modpath("pipeworks") then
 		dofile(MP .. "/compat/pipeworks.spec.lua")
+	end
+	if core.get_modpath("technic") then
+		dofile(MP .. "/compat/technic.spec.lua")
 	end
 end
 dofile(MP .. "/notes.lua")
