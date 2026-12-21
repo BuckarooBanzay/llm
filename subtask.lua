@@ -420,11 +420,16 @@ llm.register_tool("undo_subtask", {
 		end
 		local c = session.by_uid(playername, entry.uid)
 		if c and c.busy then util.fail("subtask %d is still running", id) end
-		local reverted = llm.undo.undo_session(playername, entry.uid)
+		local reverted, _, kept = llm.undo.undo_session(playername, entry.uid)
 		if #reverted == 0 then
 			return "nothing to undo for subtask " .. id
 		end
-		return {subtask_id = id, reverted = reverted}
+		local res = {subtask_id = id, reverted = reverted}
+		if kept > 0 then
+			res.kept_later_changes = kept
+			res.note = "nodes changed again by a later step were left as they are"
+		end
+		return res
 	end,
 })
 

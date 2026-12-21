@@ -198,8 +198,11 @@ result, so the run continues where it stopped. It must be the last tool call of 
 The system prompt tells the model to ask only when the answer changes what it builds and it cannot find it out itself,
 or before huge or destructive changes.
 
-Undo: `undo` reverts the last build changes of the player (in a subtask: only the subtask's own changes). Snapshots
-are kept in memory (20 steps) and are lost on restart. Node metadata is not restored.
+Undo: `undo` reverts the last build changes of the chat it runs in (a top-level chat also reverts its finished
+subtasks); the player's other chats are not touched, also when they run at the same time. Nodes that a later step
+still on the stack changed again are left as they are, and that step's undo then restores the state from before
+both. Snapshots hold only the nodes a step changed, are kept in memory (20 steps per player) and are lost on restart.
+Node metadata is not restored.
 
 Admin: `run_lua` runs arbitrary, **unsandboxed** Lua code. It is only offered to players with the `server` privilege. Its `set_node`/`build` helpers can be undone; direct `core.*` calls cannot.
 

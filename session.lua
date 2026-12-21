@@ -268,8 +268,8 @@ local function system_prompt(playername, s, reloaded, hidden)
 	if task then
 		add_line("- undo reverts your own last build step. Only undo your mistakes, and say so in the report.")
 	else
-		add_line("- undo reverts the player's last build step (shared with their other chats). Only undo your own "
-			.. "mistakes, and say so.")
+		add_line("- undo reverts your own last build step (and finished subtasks), never the player's other chats. "
+			.. "Only undo your mistakes, and say so.")
 	end
 
 	if has_tool("run_subtask") then
