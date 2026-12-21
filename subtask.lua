@@ -194,9 +194,35 @@ local function wait_for(playername, parent, kids, done, collect)
 	session.notify(playername, parent)
 end
 
-local function one_report(reports)
-	local r = reports[1]
-	return r, r.status == "error" or r.status == "stopped" or r.status == "closed"
+-- seams between the finished subtasks of a chat that have an area (seam.lua)
+local function seams(playername, parent)
+	local parts = {}
+	for _, c in ipairs(children(playername, parent)) do
+		if not c.busy and c.task and c.task.area then
+			parts[#parts + 1] = {id = c.id, title = c.task.title, area = c.task.area}
+		end
+	end
+	if #parts < 2 then return nil end
+	return llm.seam.check(parts)
+end
+
+local SEAMS_NOTE = "seams: where the areas of finished subtasks touch, doorways (openings with a floor and a "
+	.. "lintel) in one part's boundary wall and what is in front of them on the other side; fix the issues"
+
+local function one_report(playername, parent)
+	return function(reports)
+		local r = reports[1]
+		local failed = r.status == "error" or r.status == "stopped" or r.status == "closed"
+		local sm = seams(playername, parent)
+		if sm then
+			-- a copy: the stored report stays as the subtask left it
+			local copy = {}
+			for k, v in pairs(r) do copy[k] = v end
+			copy.seams, copy.seams_note = sm, SEAMS_NOTE
+			r = copy
+		end
+		return r, failed
+	end
 end
 
 -- sequential mode runs one subtask at a time; parallel mode needs separate areas for subtasks that run together
@@ -304,7 +330,7 @@ llm.register_tool("run_subtask", {
 			return done({subtask_id = c.id, status = "running",
 				note = "collect its report with wait_subtasks before you reply"})
 		end
-		wait_for(playername, parent, {c}, done, one_report)
+		wait_for(playername, parent, {c}, done, one_report(playername, parent))
 	end,
 })
 
@@ -336,7 +362,7 @@ llm.register_tool("continue_subtask", {
 		if not wait then
 			return done({subtask_id = c.id, status = "running"})
 		end
-		wait_for(playername, parent, {c}, done, one_report)
+		wait_for(playername, parent, {c}, done, one_report(playername, parent))
 	end,
 })
 
@@ -361,7 +387,12 @@ llm.register_tool("wait_subtasks", {
 			kids = running_children(playername, parent)
 			if #kids == 0 then return done("no subtask is running") end
 		end
-		wait_for(playername, parent, kids, done, function(reports) return {reports = reports} end)
+		wait_for(playername, parent, kids, done, function(reports)
+			local res = {reports = reports}
+			local sm = seams(playername, parent)
+			if sm then res.seams, res.seams_note = sm, SEAMS_NOTE end
+			return res
+		end)
 	end,
 })
 

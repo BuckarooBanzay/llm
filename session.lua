@@ -272,8 +272,11 @@ local function system_prompt(playername, s, reloaded, hidden)
 			.. "small. Do small jobs yourself.")
 		add_line("- Subtasks know only what you tell them: give each exact coordinates or an area, the materials "
 			.. "(palette) and how it connects to the other parts (door positions, floor heights, where a road ends).")
+		add_line("- Parts that touch: list every opening on the shared side (doors, loading bays, stairs, where a "
+			.. "path ends) in the instructions of both parts, with the space in front of it that must stay free.")
 		add_line("- After the subtasks, check the result (render_view, get_area) and fix the joints between the "
-			.. "parts. continue_subtask lets an unfinished subtask go on; undo_subtask reverts all of its changes.")
+			.. "parts; reports list 'seams' issues (doorways blocked or without floor where two parts touch). "
+			.. "continue_subtask lets an unfinished subtask go on; undo_subtask reverts all of its changes.")
 		if cfg_subtasks == "parallel" then
 			add_line("- run_subtask with wait=false starts a subtask in the background (it needs an area that does "
 				.. "not overlap other running subtasks); collect the reports with wait_subtasks before you reply.")
@@ -335,6 +338,10 @@ local function system_prompt(playername, s, reloaded, hidden)
 		add_line("You are a worker for another chat, which split a larger job and gave you one part of it in the "
 			.. "first message. Do only this task. No one reads your replies until you finish, so don't ask "
 			.. "questions; pick sensible defaults.")
+		add_line("- You have at most " .. llm.config().max_tool_iterations .. " tool steps (rounds of tool calls) "
+			.. "for this task. Spend them on building: look up materials in few calls (several tool calls per "
+			.. "step), don't research how tools or mods work internally, and keep enough steps to check and "
+			.. "report.")
 		if task.area then
 			add_line("- Stay inside the area " .. llm.util.area_string(task.area) .. ": build tools skip nodes "
 				.. "outside it and build_script refuses plans that leave it.")
@@ -648,6 +655,33 @@ end
 
 local step
 
+-- a note on the last tool result of a batch when the tool steps of this message run low, so the model
+-- wraps up and writes its report instead of being cut off without one
+local function budget_note(s, iteration)
+	local max = llm.config().max_tool_iterations
+	local left = max - iteration
+	local warn_at = math.max(3, math.floor(max * 0.2))
+	local text
+	local reply = s.task and "your report (what you built, key coordinates, what is left open)"
+		or "a short summary of what is done and what is left"
+	if left == warn_at then
+		text = ("[budget: %d tool steps left for this message. Wrap up: finish the essential parts, skip extras, "
+			.. "check once, then reply with %s.]"):format(left, reply)
+	elseif left == 1 then
+		text = ("[budget: 1 tool step left. Reply now with %s, without tool calls: tool calls in the next step "
+			.. "are the last ones and leave no step for a reply.]"):format(reply)
+	end
+	if not text then return end
+	for i = #s.messages, 1, -1 do
+		local m = s.messages[i]
+		if m.role == "tool" then
+			if type(m.content) == "string" then m.content = m.content .. "\n" .. text end
+			return
+		end
+		if m.role == "assistant" or m.role == "user" then return end
+	end
+end
+
 -- runs the tool calls one per server step, so the status (formspec and HUD) reaches the client
 -- before each tool blocks the server, and a stop request is honoured between tools
 local function run_tools(playername, s, calls, i, iteration)
@@ -666,6 +700,7 @@ local function run_tools(playername, s, calls, i, iteration)
 			add(s, {role = "info", content = "tool iteration limit reached; send a message to continue"})
 			return finish(playername, s, nil, "limit")
 		end
+		budget_note(s, iteration)
 		return step(playername, s, iteration + 1)
 	end
 

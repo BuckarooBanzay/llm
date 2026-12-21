@@ -4,7 +4,9 @@ description: Furnishing rooms: living room, kitchen, bedroom, bathroom, library,
 keywords: interior, furnish, furniture, decorate, decoration, kitchen, bedroom, bathroom, living room, library, tavern, shop, workshop
 ---
 ## Find the furniture first
-Furniture comes from mods and differs between servers: list_mods, then search_items with words like
+Start with suggest_palette family="furniture": one call lists the furniture by category (seating, tables,
+storage, kitchen, lamps ...) with its orientation. Use the node names the instructions already give you.
+For anything missing, search_items with words like
 "table", "chair", "sofa", "bed", "shelf", "bookshelf", "kitchen", "sink", "toilet", "lamp", "carpet",
 "curtain", "painting", "plant", "barrel". homedecor, cottages and moreblocks have most of it; without them use
 default blocks (bookshelves, chests, slabs as tables, stairs as chairs, wool as carpet). get_node_def tells
@@ -20,9 +22,13 @@ is listed, load it for colored sofas, curtains, beds and lamps.
   along one wall, a table with chairs. Living room = sofa/chairs around a table, shelves, a fireplace or
   lamps. Library = bookshelves along the walls, a reading table. Workshop = workbench, furnaces, chests.
 - One accent: a carpet area, paintings or banners on the walls, potted plants in corners.
-- Lights: about every 6 nodes, wall or ceiling mounted, not blocking the walkway.
+- Lights: about every 6 nodes, wall or ceiling mounted, not blocking the walkway. Table and desk lamps
+  stand ON a table, desk, counter or shelf (one node above it), never on the floor; on the floor use
+  standing/floor lamps.
 
 ## Placing
+- The orientation that get_node_def, get_node and the build results report is right: trust it and don't
+  research textures, models or mod source to verify it.
 - Furniture: set_nodes with facing (one call per room); facing = the side its front faces. A chair at
   z=244 next to a table at z=245 (north of it) faces north; one at x=506 next to a table at x=505 faces west.
 - A footprint in get_node_def (benches 2 long, standing lamps 2 high) does not make an item multi-node: set

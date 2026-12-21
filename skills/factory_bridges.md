@@ -21,14 +21,17 @@ steel_ladder build whole runs. Set nodes by hand only for single parts.
 2. steel_stairs and steel_ladder.
 3. steel_deck / catwalk for each level, in ONE call per level with all its cells: decks leave their railing
    open by themselves where a steel stair or a ladder top arrives, and join decks already there. To change
-   a deck, call steel_deck again with all of its cells.
+   a deck, call steel_deck again with all of its cells. A deck cell where a stair or ladder arrives is open
+   on that side, often a plain b00 when its other sides join more deck: that is correct, never put a
+   railing on it by hand.
 4. Trapdoors (d00) in deck cells, after the deck.
 
 ## Parts (orientation: facing = the near side; "far" is the side opposite facing; left/right as seen
 ## looking at the node from the facing side)
 - Decks factory_bridges:b00 (plain), b01-b12 (with railings and posts), railings without a deck a01-a12
   (same shapes as b01-b12, for a railing on an existing floor). b05 = railing on the far side, b09 = far +
-  left, b11 = left + right, b12 = far + left + right; b01-b04 and the rest add corner posts.
+  left, b11 = left + right, b12 = far + left + right; b01-b04 and the rest add corner posts. Example:
+  b05 facing=south has its railing on the NORTH edge of the cell.
 - a05dia: a railing diagonally across the node, from the near-left to the far-right corner (45 degree edges).
 - Stairs c00 (no railing), c01 (left), c02 (right), c03 (both): facing = the low side, they climb toward the
   far side. They reach a little into the node above them and the node in front of their top step (under
@@ -55,6 +58,7 @@ steel_ladder build whole runs. Set nodes by hand only for single parts.
 
 ## Check
 - render_view from above: railings only on the outer edges, gaps where stairs, ladders and doors arrive.
+  Before you "fix" a railing gap, check whether a stair or ladder arrives there (then it must stay open).
 - render_view from the side: stairs climb without gaps to the deck, nothing in the 2 nodes above them.
 
 ```lua helpers
