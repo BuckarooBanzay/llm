@@ -107,6 +107,9 @@ local function render_message(m)
 		local text = m.content or ""
 		return "<b><style color=#ff5555>Error:</style></b> <style color=#ff9090>" .. ht(text) .. "</style>",
 			"Error: " .. text
+	elseif m.role == "summary" then
+		local text = m.content or ""
+		return "<style color=#7a8a9a>" .. ht(text) .. "</style>", text
 	else
 		local text = m.content or ""
 		return "<style color=#9a9a9a><i>" .. ht(text) .. "</i></style>", text

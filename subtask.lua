@@ -94,9 +94,9 @@ local function build_report(c, outcome)
 	end
 	local a = c.work_area
 	r.changed_area = a and {minp = util.pos_table(a.minp), maxp = util.pos_table(a.maxp)} or "nothing changed"
-	local stats = c.stats or {}
-	r.build_calls = stats.build_calls or 0
-	r.failed_tool_calls = stats.failed_tools or 0
+	local run = c.run or {}
+	r.build_calls = run.build_calls or 0
+	r.failed_tool_calls = run.failed_tools or 0
 	r.steps = c.step or 0
 	return r
 end
@@ -106,6 +106,13 @@ llm.register_on_session_update(function(playername, s, event)
 	local report = build_report(s, event.finished)
 	s.task.status = event.finished
 	s.task.report = report
+	-- its cost goes into the summary of the parent's run, if that is still going on
+	local parent = s.parent_uid and session.by_uid(playername, s.parent_uid)
+	if s.run and parent and parent.run and (parent.busy or parent.waiting) then
+		session.stop_clock(s.run) -- a closed tab did not stop its clock
+		parent.run.subtasks[#parent.run.subtasks + 1] = {id = s.id, title = s.task.title, status = event.finished,
+			input = s.run.input, output = s.run.output, active_us = s.run.active_us}
+	end
 	-- one undo step per subtask, so a build split into subtasks keeps the stack short
 	llm.undo.merge_session(playername, s.uid, "subtask " .. s.id .. ": " .. s.task.title)
 	local list = waiters[s.uid]

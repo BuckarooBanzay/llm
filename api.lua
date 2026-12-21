@@ -26,6 +26,18 @@ local function is_opencode(url)
 	return host == "opencode.ai" or host:sub(-#".opencode.ai") == ".opencode.ai"
 end
 
+-- the token usage of a chat completion response: {input, cached, output, reasoning}, or nil when the provider
+-- did not report it
+function llm.parse_usage(data)
+	local u = type(data) == "table" and type(data.usage) == "table" and data.usage
+	if not u then return nil end
+	local num = function(v) return tonumber(v) or 0 end
+	local pd = type(u.prompt_tokens_details) == "table" and u.prompt_tokens_details or {}
+	local cd = type(u.completion_tokens_details) == "table" and u.completion_tokens_details or {}
+	return {input = num(u.prompt_tokens), cached = num(pd.cached_tokens), output = num(u.completion_tokens),
+		reasoning = num(cd.reasoning_tokens)}
+end
+
 -- one line per request in debug.txt: duration, size and token usage (when the provider reports it)
 local function log_request(cfg, ctx, res, bytes, seconds)
 	ctx = ctx or {}
@@ -38,16 +50,12 @@ local function log_request(cfg, ctx, res, bytes, seconds)
 		parts[#parts + 1] = "HTTP " .. res.code
 	end
 	local ok, data = pcall(json.decode, res.data or "")
-	local usage = ok and type(data) == "table" and type(data.usage) == "table" and data.usage
+	local usage = ok and llm.parse_usage(data)
 	if usage then
-		local num = function(v) return tonumber(v) or 0 end
-		local pd = type(usage.prompt_tokens_details) == "table" and usage.prompt_tokens_details or {}
-		local cd = type(usage.completion_tokens_details) == "table" and usage.completion_tokens_details or {}
-		local out = num(usage.completion_tokens)
 		parts[#parts + 1] = ("tokens in %d (cached %d), out %d (reasoning %d)"):format(
-			num(usage.prompt_tokens), num(pd.cached_tokens), out, num(cd.reasoning_tokens))
-		if seconds > 0 and out > 0 then
-			parts[#parts + 1] = ("%.0f tok/s"):format(out / seconds)
+			usage.input, usage.cached, usage.output, usage.reasoning)
+		if seconds > 0 and usage.output > 0 then
+			parts[#parts + 1] = ("%.0f tok/s"):format(usage.output / seconds)
 		end
 	end
 	core.log("action", ("[llm] request %s, player %s, session %s, step %s: %s"):format(
@@ -58,7 +66,7 @@ end
 -- POST a chat completion request.
 -- ctx = {session = <chat tab id>, player = <playername>} (optional, for header placeholders);
 -- ctx.model replaces llm.model
--- cb(message, err): message is choices[1].message of the response
+-- cb(message, err, usage): message is choices[1].message of the response, usage is llm.parse_usage of it
 function llm.chat_completion(messages, tools, cb, ctx)
 	local cfg_err = llm.config_error()
 	if cfg_err then
@@ -130,6 +138,6 @@ function llm.chat_completion(messages, tools, cb, ctx)
 		if type(choice) ~= "table" or type(choice.message) ~= "table" then
 			return cb(nil, "unexpected response: " .. llm.util.truncate(res.data or "", 500))
 		end
-		cb(choice.message)
+		cb(choice.message, nil, llm.parse_usage(data))
 	end)
 end

@@ -50,6 +50,7 @@ function llm.config()
 		subtasks = subtasks(),
 		max_subtasks = num("llm.max_subtasks", 8),
 		subtask_model = (s:get("llm.subtask_model") or ""):trim(),
+		run_summary = s:get_bool("llm.run_summary", true),
 	}
 end
 

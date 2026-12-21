@@ -76,3 +76,6 @@ llm.max_subtasks (Max subtasks per message) int 8 1 100
 
 # Model for subtasks, e.g. a cheaper one (empty = llm.model)
 llm.subtask_model (Subtask model) string
+
+# After each answer, add a line with the time taken, steps, tool calls, token usage and subtasks of the run
+llm.run_summary (Run summary) bool true

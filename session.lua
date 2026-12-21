@@ -69,6 +69,8 @@ function session.get_pdata(playername)
 		-- sessions stored before uids existed
 		s.uid = s.uid or new_uid()
 		s.skills = s.skills or {}
+		-- core.get_us_time() starts anew with the server: a stored clock is meaningless
+		if s.run then s.run.segment_start = nil end
 	end
 	if #pdata.sessions == 0 then
 		session.new(playername, pdata)
@@ -558,7 +560,82 @@ local function add(s, msg)
 	s.messages[#s.messages + 1] = msg
 end
 
+-- counters of one run (a player message until the agent loop ends; an ask_user pause does not end it), for the
+-- summary line at its end. Subtasks add a line to their parent's run when they finish (subtask.lua)
+local function new_run()
+	return {active_us = 0, requests = 0, steps = 0, input = 0, cached = 0, output = 0, reasoning = 0,
+		usage_missing = 0, tool_calls = 0, failed_tools = 0, build_calls = 0, subtasks = {},
+		segment_start = core.get_us_time()}
+end
+
+-- ends the current time segment of a run (when it finishes or pauses for a question)
+local function stop_clock(run)
+	if run and run.segment_start then
+		run.active_us = run.active_us + math.max(0, core.get_us_time() - run.segment_start)
+		run.segment_start = nil
+	end
+end
+session.stop_clock = stop_clock
+
+local function fmt_tokens(n)
+	if n < 1000 then return tostring(n) end
+	if n < 1e6 then return ("%.1fk"):format(n / 1e3) end
+	return ("%.2fM"):format(n / 1e6)
+end
+
+local function fmt_duration(us)
+	local sec = math.floor(us / 1e6 + 0.5)
+	if sec < 60 then return sec .. "s" end
+	if sec < 3600 then return ("%dm %02ds"):format(math.floor(sec / 60), sec % 60) end
+	return ("%dh %02dm"):format(math.floor(sec / 3600), math.floor(sec / 60) % 60)
+end
+
+local OUTCOME_WORDS = {done = "done", error = "failed", stopped = "stopped", limit = "hit the step limit"}
+
+-- the summary line of a finished run: time, steps, tool calls, tokens and subtasks
+local function run_summary(run, outcome)
+	local L = {}
+	local tools = ("%d tool call%s"):format(run.tool_calls, run.tool_calls == 1 and "" or "s")
+	local extra = {}
+	if run.failed_tools > 0 then extra[#extra + 1] = run.failed_tools .. " failed" end
+	if run.build_calls > 0 then extra[#extra + 1] = run.build_calls .. " changed the world" end
+	if #extra > 0 then tools = tools .. " (" .. table.concat(extra, ", ") .. ")" end
+	L[1] = ("%s in %s · %d step%s · %s"):format(OUTCOME_WORDS[outcome] or outcome, fmt_duration(run.active_us),
+		run.steps, run.steps == 1 and "" or "s", tools)
+
+	if run.requests == 0 then
+		L[2] = "tokens: no response"
+	elseif run.usage_missing >= run.requests then
+		L[2] = "tokens: not reported by the provider"
+	else
+		local line = ("tokens: %s in (%s cached) · %s out"):format(fmt_tokens(run.input), fmt_tokens(run.cached),
+			fmt_tokens(run.output))
+		if run.reasoning > 0 then line = line .. " (" .. fmt_tokens(run.reasoning) .. " reasoning)" end
+		if run.usage_missing > 0 then
+			line = line .. (" · %d of %d requests without usage"):format(run.usage_missing, run.requests)
+		end
+		L[2] = line
+	end
+
+	if #run.subtasks > 0 then
+		local parts = {}
+		local input, output = run.input, run.output
+		for _, st in ipairs(run.subtasks) do
+			input, output = input + st.input, output + st.output
+			parts[#parts + 1] = ("#%d %s %s %s/%s %s"):format(st.id, st.title, st.status == "done" and "✓"
+				or ("✗ " .. st.status), fmt_tokens(st.input), fmt_tokens(st.output), fmt_duration(st.active_us))
+		end
+		L[3] = ("subtasks: %d (%s) · total incl. subtasks: %s in · %s out"):format(#run.subtasks,
+			table.concat(parts, ", "), fmt_tokens(input), fmt_tokens(output))
+	end
+	return table.concat(L, "\n")
+end
+
 local function finish(playername, s, status, outcome)
+	stop_clock(s.run)
+	if s.run and outcome ~= "question" and llm.config().run_summary then
+		add(s, {role = "summary", content = run_summary(s.run, outcome)})
+	end
 	s.busy = false
 	s.cancel = nil
 	s.on_cancel = nil
@@ -626,10 +703,11 @@ local function run_tools(playername, s, calls, i, iteration)
 			-- images stay in memory only (not stored)
 			add(s, {role = "tool", tool_call_id = tc.id, name = name, content = result, failed = failed or nil,
 				image = image})
-			-- counted for subtask reports
-			s.stats = s.stats or {build_calls = 0, failed_tools = 0}
-			if failed then s.stats.failed_tools = s.stats.failed_tools + 1 end
-			if ctx.changed then s.stats.build_calls = s.stats.build_calls + 1 end
+			-- counted for the run summary and subtask reports
+			s.run = s.run or new_run()
+			s.run.tool_calls = s.run.tool_calls + 1
+			if failed then s.run.failed_tools = s.run.failed_tools + 1 end
+			if ctx.changed then s.run.build_calls = s.run.build_calls + 1 end
 			s.tool = nil
 			s.last_tool = name
 			s.last_tool_failed = failed and true or nil
@@ -644,8 +722,22 @@ function step(playername, s, iteration)
 	notify(playername, s)
 
 	local model = s.task and llm.config().subtask_model or ""
-	llm.chat_completion(request_messages(playername, s), llm.get_tool_defs(playername, s), function(msg, err)
+	llm.chat_completion(request_messages(playername, s), llm.get_tool_defs(playername, s), function(msg, err, usage)
 		if s.closed then return end
+		local run = s.run or new_run()
+		s.run = run
+		run.steps = iteration
+		if msg then
+			run.requests = run.requests + 1
+			if usage then
+				run.input = run.input + usage.input
+				run.cached = run.cached + usage.cached
+				run.output = run.output + usage.output
+				run.reasoning = run.reasoning + usage.reasoning
+			else
+				run.usage_missing = run.usage_missing + 1
+			end
+		end
 		if s.cancel then
 			add(s, {role = "info", content = "stopped"})
 			return finish(playername, s, nil, "stopped")
@@ -754,7 +846,7 @@ function session.send(playername, s, text, opts)
 	s.tool = nil
 	s.last_tool = nil
 	s.last_tool_failed = nil
-	s.stats = {build_calls = 0, failed_tools = 0}
+	s.run = new_run()
 	s.subtasks_started = 0 -- run_subtask calls for this message (llm.max_subtasks)
 	session.save(playername)
 	step(playername, s, 1)
@@ -832,6 +924,9 @@ function session.answer(playername, s, text)
 	s.cancel = nil
 	s.started = core.get_us_time()
 	s.tool = nil
+	-- the run goes on; the time spent waiting for the answer is not counted
+	s.run = s.run or new_run()
+	s.run.segment_start = core.get_us_time()
 	session.save(playername)
 	step(playername, s, w.iteration + 1)
 	return true
