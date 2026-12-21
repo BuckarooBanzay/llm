@@ -184,6 +184,46 @@ mtt.register("skills: a changed skill is sent again with the next message, old m
 	callback()
 end)
 
+-- number of parameters (separated by unescaped ";") each element type may have
+local PARAMS = {
+	field = {5}, textarea = {5}, button = {4}, label = {2}, tooltip = {2, 4}, dropdown = {5, 6}, hypertext = {4},
+	box = {3}, field_close_on_enter = {2}, scrollbar = {5}, scroll_container = {4, 5}, size = {1},
+	formspec_version = {1}, set_focus = {1, 2},
+}
+
+-- checks the elements of a formspec: a text with an unescaped ";" or "]" breaks its element
+local function check_formspec(fs)
+	local elements, cur, i = {}, {}, 1
+	while i <= #fs do
+		local c = fs:sub(i, i)
+		if c == "\\" then
+			cur[#cur + 1] = fs:sub(i, i + 1)
+			i = i + 1
+		elseif c == "]" then
+			elements[#elements + 1] = table.concat(cur)
+			cur = {}
+		else
+			cur[#cur + 1] = c
+		end
+		i = i + 1
+	end
+	for _, el in ipairs(elements) do
+		local kind, params = el:match("^([%w_]+)%[(.*)$")
+		assert(kind, "not an element: " .. el)
+		local allowed = PARAMS[kind]
+		if allowed then
+			-- count the parameters, skipping escaped characters
+			local n, j = 1, 1
+			while j <= #params do
+				local c = params:sub(j, j)
+				if c == "\\" then j = j + 1 elseif c == ";" then n = n + 1 end
+				j = j + 1
+			end
+			assert(table.indexof(allowed, n) > 0, ("%s with %d parameters: %s]"):format(kind, n, el))
+		end
+	end
+end
+
 -- sends fields to the chat window as if the player clicked; returns the formspec shown next
 local function click(fields)
 	local shown
@@ -197,6 +237,7 @@ local function click(fields)
 	end)
 	core.show_formspec = orig -- luacheck: ignore 122
 	assert(ok, err)
+	if shown then check_formspec(shown) end
 	return shown
 end
 

@@ -404,7 +404,7 @@ local function editor_formspec(name)
 	if llm.can_edit_skills(name, "shared") then
 		fs[#fs + 1] = ("dropdown[12.1,0.2;5.6,0.6;edit_scope;Only me,Every player (shared);%d;true]"):format(
 			e.scope == "shared" and 2 or 1)
-		fs[#fs + 1] = "tooltip[edit_scope;Who gets the skill when you save it]"
+		fs[#fs + 1] = ("tooltip[edit_scope;%s]"):format(esc("Who gets the skill when you save it"))
 	end
 	if e.preview then
 		local text, err = llm.preview_skill(e)
@@ -414,18 +414,19 @@ local function editor_formspec(name)
 		fs[#fs + 1] = ("textarea[0.3,1.5;17.4,9.9;;;%s]"):format(esc(text or ""))
 		e.error = err
 	else
-		fs[#fs + 1] = ("field[0.3,1.3;4,0.7;edit_name;Name;%s]"):format(esc(e.name))
-		fs[#fs + 1] = ("field[4.5,1.3;7.4,0.7;edit_keywords;Keywords (comma separated: they select the skill "
-			.. "for a message);%s]"):format(esc(e.keywords))
-		fs[#fs + 1] = ("field[12.1,1.3;5.6,0.7;edit_requires;Required mods (comma separated);%s]"):format(
-			esc(e.requires))
-		fs[#fs + 1] = ("field[0.3,2.5;17.4,0.7;edit_description;Description (one line: which tasks it is "
-			.. "for; listed to the model);%s]"):format(esc(e.description))
-		fs[#fs + 1] = ("textarea[0.3,3.7;17.4,5.3;edit_body;Instructions (Markdown; or paste a whole skill file "
-			.. "and press Read file);%s]"):format(esc(e.body))
-		fs[#fs + 1] = ("textarea[0.3,9.5;17.4,1.9;edit_script;Helper script (optional Lua: global functions "
-			.. "build_script can call while the skill is loaded; '--' lines above a function describe it);%s]")
-			:format(esc(e.script))
+		-- labels are escaped like the values: a ";" in them would end the element's label
+		local function input(kind, pos, field, label)
+			fs[#fs + 1] = ("%s[%s;edit_%s;%s;%s]"):format(kind, pos, field, esc(label), esc(e[field] or ""))
+		end
+		input("field", "0.3,1.3;4,0.7", "name", "Name")
+		input("field", "4.5,1.3;7.4,0.7", "keywords", "Keywords (comma separated: they select the skill for a message)")
+		input("field", "12.1,1.3;5.6,0.7", "requires", "Required mods (comma separated)")
+		input("field", "0.3,2.5;17.4,0.7", "description",
+			"Description (one line: which tasks it is for; listed to the model)")
+		input("textarea", "0.3,3.7;17.4,5.3", "body",
+			"Instructions (Markdown; or paste a whole skill file and press Read file)")
+		input("textarea", "0.3,9.5;17.4,1.9", "script", "Helper script (optional Lua: global functions build_script "
+			.. "can call while the skill is loaded; '--' lines above a function describe it)")
 		for _, f in ipairs(EDIT_FIELDS) do
 			fs[#fs + 1] = ("field_close_on_enter[edit_%s;false]"):format(f)
 		end
@@ -457,13 +458,13 @@ local function editor_formspec(name)
 	end
 	if not e.preview then
 		fs[#fs + 1] = ("button[9.5,%f;2.6,%f;edit_import;Read file]"):format(btn_y, INPUT_H_SMALL)
-		fs[#fs + 1] = "tooltip[edit_import;Fill in all fields from a skill file (Markdown with a --- header) "
-			.. "pasted into Instructions]"
+		fs[#fs + 1] = ("tooltip[edit_import;%s]"):format(esc("Fill in all fields from a skill file (Markdown with "
+			.. "a --- header) pasted into Instructions"))
 	end
 	if core.check_player_privs(name, {server = true}) then
 		fs[#fs + 1] = ("button[12.3,%f;2.7,%f;edit_export;To world folder]"):format(btn_y, INPUT_H_SMALL)
-		fs[#fs + 1] = "tooltip[edit_export;Write the skill as a file into <world>/llm_skills (read at the next "
-			.. "server start; a shared or personal skill of the same name still comes first)]"
+		fs[#fs + 1] = ("tooltip[edit_export;%s]"):format(esc("Write the skill as a file into <world>/llm_skills "
+			.. "(read at the next server start; a shared or personal skill of the same name still comes first)"))
 	end
 	fs[#fs + 1] = ("button[15.2,%f;2.5,%f;edit_cancel;Cancel]"):format(btn_y, INPUT_H_SMALL)
 	return table.concat(fs)
