@@ -1,2 +1,3 @@
 # Files excluded from ContentDB releases (gitignore syntax)
 prompts/**/*.png
+plans/
