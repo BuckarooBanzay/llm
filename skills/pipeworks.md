@@ -14,18 +14,21 @@ autocrafters, technic machines); two parallel tube lines side by side merge into
 ## Parts (check search_items "pipeworks" for others)
 - pipeworks:tube_1 plain tube; accelerator_tube_1 (faster), priority_tube_1 (preferred route),
   one_way_tube (facing like a filter, below), crossing_tube_1 (straight through),
-  detector_tube_off_1 (mesecons signal while an item passes), teleport_tube_1 (needs a channel, set by
-  the player).
+  detector_tube_off_1 (mesecons signal while an item passes), teleport_tube_1 (send and receive tubes
+  share a channel: configure_device fields {channel = "name"}).
 - pipeworks:mese_tube_000000 sorting tube: rows white, black, green, yellow, blue, red send to north,
   south, up, down, east, west. Items listed in a row go that way, an enabled empty row takes everything
-  else. You cannot fill the rows: tell the player which items go in which row.
+  else. configure_device lists {line1 .. line6 = items} (line1 = white/north ... line6 = red/west, up
+  to 6 items each); a row is switched off/on with the field "fs_helpers_cycling:0:l<row>s" / ":1:".
 - Containers that connect: default:chest (all sides but the front), default:furnace (items from below go to
   the fuel, from the top or sides to the input; a filter on any side takes the output), pipeworks:autocrafter (all sides;
-  the player sets the recipe), pipeworks:trashcan (deletes items).
+  configure_device lists {recipe = 9 items, row by row, "" for empty}, then press the button the
+  description lists to switch it on), pipeworks:trashcan (deletes items).
 
 ## Devices placed with place_item (or place() in build_script)
 These store their owner when placed; set_node / set_nodes send them to place_item by themselves.
-- Filter injector pipeworks:filter (pulls 1 item, from the filter list or any), pipeworks:mese_filter
+- Filter injector pipeworks:filter (pulls 1 item, from the filter list or any; configure_device lists
+  {main = items to pull}), pipeworks:mese_filter
   (a whole stack): it pulls from the container on one side and pushes into the tube on the opposite
   side. facing = the item flow turned 90 degrees clockwise: flow east -> facing south, flow south ->
   facing west, flow west -> facing north, flow north -> facing east. It only works when pulsed: put a
@@ -54,5 +57,6 @@ These store their owner when placed; set_node / set_nodes send them to place_ite
 ## Check
 - get_node on a tube: its meta adjlist lists the directions it connects to; a stub (tube_1 or tube_2
   where you expected more) shows a gap or a device side that does not accept tubes.
-- Tell the player what they must do: punch or power filters, fill sorting rows, set autocrafter recipes
-  and teleport channels.
+- configure_device without lists/fields describes a device (rows, recipe, buttons, settings): set up
+  every sorting tube, filter, autocrafter and teleport tube you place, then check it.
+- Tell the player what they must do: punch or power filters, put in the items to transport.

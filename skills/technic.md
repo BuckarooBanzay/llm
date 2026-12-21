@@ -30,9 +30,11 @@ machines need their setup). A network starts about a second after it was built o
 - MV: technic:mv_electric_furnace, mv_grinder, mv_extractor, mv_compressor, mv_alloy_furnace,
   mv_centrifuge, mv_freezer, tool_workshop.
 - HV: technic:hv_electric_furnace, hv_grinder, hv_compressor, quarry (digs out the ground below it, output
-  into a tube on its top; the player enables it), forcefield_emitter_off.
+  into a tube on its top; configure_device fields {enable = "", size = "<radius 0-8>", max_depth = "..."}
+  starts it), forcefield_emitter_off.
 - technic:supply_converter moves power between tiers: from the cable on its top to the cable below it.
-  Both cables need their own switching station.
+  Both cables need their own switching station; configure_device fields {enable = ""} switches it on,
+  {power = "<EU>"} sets how much it moves.
 facing = the side with the machine's front (its door/display); keep the cable off the front.
 
 ## With pipeworks
@@ -55,5 +57,5 @@ gaps; an outer shell of technic:concrete is extra protection.
 
 ## Check
 technic_network_info at any cable, machine or station: state, supply, demand, battery charge and
-problems. Fix every problem. Tell the player what they must do themselves: fuel generators and reactors,
+problems. Fix every problem. configure_device describes and sets a machine's menu (buttons, fields). Tell the player what they must do themselves: fuel generators and reactors,
 fill the machines.

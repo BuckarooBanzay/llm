@@ -95,6 +95,15 @@ Build: `set_node`, `set_nodes`, `fill_area`, `remove_area`, `replace_in_area`, `
 
 Shapes: `sphere`, `dome`, `cylinder`, `line`, `pyramid`, `walls`, `roof` (gable/hip/flat, uses stairs)
 
+Devices: `configure_device` sets up a node like a player in its menu (pipeworks sorting tubes, filter injectors,
+autocrafters and teleport tubes, technic quarries and supply converters, any other node with a formspec). Without
+changes it describes the node: settings, the menu's text fields with their current values, buttons, checkboxes,
+dropdowns and item lists. `fields` are submitted once to the node's `on_receive_fields` with the player as sender
+(buttons by name; text fields not given keep their value, as a client sends them), `lists` set configuration slots
+through the node's `allow_metadata_inventory_put/take`. Only slots the node fills itself (returning 0, like
+pipeworks' item lists) can be set; slots that take real items are refused, so no items are created. The node's own
+permission checks apply; changes are not undoable.
+
 Plants: `list_plants` lists the trees, shrubs and plants the game's mapgen grows (its registered decorations), by
 default only those of the biome at a position, with their size, main nodes and the ground they grow on.
 `place_plant` plants one at a position (the ground is searched up or down from it, skipping leaves and trunks) or

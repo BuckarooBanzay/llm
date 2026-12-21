@@ -108,6 +108,21 @@ mtt.register("technic_network_info: diagnoses", function(callback)
 	callback()
 end)
 
+mtt.register("configure_device: technic quarry", function(callback)
+	mtt.join_player(NAME)
+	core.set_player_privs(NAME, {llm = true, interact = true})
+	local pos = at(6, 0, 8)
+	llm.tools.set_node.func(NAME, {pos = pos, name = "technic:quarry"})
+	local d = llm.tools.configure_device.func(NAME, {pos = pos})
+	local names = {}
+	for _, b in ipairs(d.buttons or {}) do names[b.name] = true end
+	assert(names.enable, dump(d))
+	d = llm.tools.configure_device.func(NAME, {pos = pos, fields = {enable = "", size = "2"}})
+	assert(d.settings.enabled == "1" and d.settings.size == "2", dump(d.settings))
+	mtt.leave_player(NAME)
+	callback()
+end)
+
 mtt.register("technic: the skill loads and matches", function(callback)
 	assert(llm.skills.technic, "skill not loaded")
 	assert(table.indexof(llm.match_skills(NAME, "build a solar power plant with batteries"), "technic") > 0)

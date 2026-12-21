@@ -117,3 +117,61 @@ mtt.register("pipeworks: the skill loads and matches", function(callback)
 	assert(table.indexof(llm.match_skills(NAME, "build a sorting machine with tubes"), "pipeworks") > 0)
 	callback()
 end)
+
+mtt.register("configure_device: pipeworks devices", function(callback)
+	mtt.join_player(NAME)
+	core.set_player_privs(NAME, {llm = true, interact = true})
+	local configure = function(args) return llm.tools.configure_device.func(NAME, args) end
+
+	-- sorting tube: describe, fill the east row, switch the south row off
+	local tube = at(20, 0, 0)
+	llm.tools.set_node.func(NAME, {pos = tube, name = "pipeworks:mese_tube_000000"})
+	local d = configure({pos = tube})
+	assert(d.lists and d.lists.line5 and d.lists.line5.size == 6, dump(d))
+	d = configure({pos = tube, lists = {line5 = {"default:cobble", "default:dirt"}},
+		fields = {["fs_helpers_cycling:0:l2s"] = ""}})
+	assert(not d.errors, dump(d.errors))
+	local inv = core.get_meta(tube):get_inventory()
+	assert(inv:get_stack("line5", 1):get_name() == "default:cobble" and inv:get_stack("line5", 2):get_name() == "default:dirt")
+	assert(core.get_meta(tube):get_int("l2s") == 0 and core.get_meta(tube):get_int("l1s") == 1)
+	-- clearing
+	configure({pos = tube, lists = {line5 = {"default:dirt"}}})
+	assert(inv:get_stack("line5", 1):get_name() == "default:dirt" and inv:get_stack("line5", 2):is_empty())
+
+	-- filter injector: filter list with a count, exact match on
+	local filter = at(20, 0, 2)
+	llm.tools.set_node.func(NAME, {pos = filter, name = "pipeworks:filter", facing = "south"})
+	d = configure({pos = filter, lists = {main = {"default:cobble 5"}}, fields = {["fs_helpers_cycling:1:exmatch_mode"] = ""}})
+	assert(not d.errors, dump(d.errors))
+	assert(core.get_meta(filter):get_inventory():get_stack("main", 1):to_string() == "default:cobble 5")
+	assert(core.get_meta(filter):get_int("exmatch_mode") == 1)
+
+	-- autocrafter: recipe, then switch it on with the button the description lists
+	local crafter = at(20, 0, 4)
+	llm.tools.set_node.func(NAME, {pos = crafter, name = "pipeworks:autocrafter"})
+	d = configure({pos = crafter, lists = {recipe = {"default:tree"}}})
+	assert(not d.errors, dump(d.errors))
+	assert(core.get_meta(crafter):get_inventory():get_stack("output", 1):get_name() == "default:wood", dump(d))
+	local on
+	for _, b in ipairs(d.buttons or {}) do
+		if b.name == "off" then on = b.name end
+	end
+	assert(on, dump(d.buttons))
+	configure({pos = crafter, fields = {[on] = ""}})
+	assert(core.get_meta(crafter):get_int("enabled") == 1)
+
+	-- teleport tube: a channel set through its text field
+	local tp = at(20, 0, 6)
+	llm.tools.set_node.func(NAME, {pos = tp, name = "pipeworks:teleport_tube_1"})
+	configure({pos = tp, fields = {channel = "llmspec"}})
+	assert(core.get_meta(tp):get_string("channel") == "llmspec")
+
+	-- a chest holds real items: refused, nothing created
+	local chest = at(20, 0, 8)
+	llm.tools.set_node.func(NAME, {pos = chest, name = "default:chest"})
+	d = configure({pos = chest, lists = {main = {"default:diamond 99"}}})
+	assert(d.errors and d.errors[1]:find("real items"), dump(d))
+	assert(core.get_meta(chest):get_inventory():is_empty("main"))
+	mtt.leave_player(NAME)
+	callback()
+end)
