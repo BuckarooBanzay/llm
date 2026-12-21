@@ -21,6 +21,11 @@ Chat with an OpenAI-compatible LLM inside Luanti. The model can inspect and buil
 * `build a 20 nodes deep well`
 * `build a 10 story skyscraper with a garden on the roof`
 
+Larger examples with settings and screenshots of the result:
+
+* [Large stone arch](prompts/large-arch/large-arch.md) with a decorated space below (subtasks, 7 min)
+* [Large factory complex](prompts/large-factory/large-factory.md) with furnished interior and a container yard (subtasks, 25 min)
+
 ## Model recommendations
 
 * `deepseek-v4.1-flash` (low effort) good results, can be slow sometimes (my recommendation)
