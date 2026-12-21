@@ -37,6 +37,27 @@ local SETUP_PARTS = {
 
 -- door nodes that are their own item and whose on_place writes an upper "<name>_top" node, like the
 -- sliding doors of scifi_nodes (<color>_door_closed + _closed_top, opened: _door_opened + _opened_top)
+-- items (registered by other code with place.register_floor_item) that go to pointed_thing.above and need
+-- the node below, like rails: placed pointing at the node below the position
+local floor_items = {}
+
+-- Mark an item as placed on the floor: place_item points at the node below the position, as a player
+-- placing it on the ground does (track placers of advtrains)
+function place.register_floor_item(name)
+	floor_items[name] = true
+end
+
+-- nodes the build tools may write directly although they look like a part of an item (hidden, dropping a
+-- craftitem that places them): their item only picks a variant, and a write hook does the rest
+local direct_nodes = {}
+
+function place.register_direct_node(name)
+	direct_nodes[name] = true
+	if parts then
+		parts[name], multi[name] = nil, nil
+	end
+end
+
 local function is_node_door(name, def)
 	local g = def.groups or {}
 	local drop = type(def.drop) == "string" and def.drop:match("^%S+") or nil
@@ -96,6 +117,9 @@ local function classify()
 	for name, item in pairs(SETUP_PARTS) do
 		name = core.registered_aliases[name] or name
 		if core.registered_nodes[name] and not multi[name] then parts[name] = item end
+	end
+	for name in pairs(direct_nodes) do
+		parts[name], multi[name] = nil, nil
 	end
 end
 
@@ -237,7 +261,7 @@ local function place_one(playername, player, entry, pos, name, def, facing, colo
 	-- point at the free position itself (it is buildable_to, so the item goes there), from the facing
 	-- side: wall-mounted nodes then hang on the side opposite of facing
 	local pointed = {type = "node", under = vector.copy(pos), above = vector.add(pos, to_front)}
-	if floor_doors[name] then
+	if floor_doors[name] or floor_items[name] then
 		-- these doors go to pointed_thing.above: point at the floor below the position, as a player does
 		pointed = {type = "node", under = vector.offset(pos, 0, -1, 0), above = vector.copy(pos)}
 	end
@@ -251,7 +275,7 @@ local function place_one(playername, player, entry, pos, name, def, facing, colo
 	local ok, err = pcall(on_place, ItemStack(name), placer, pointed)
 
 	-- record whatever changed, also when on_place failed halfway
-	local placed = {}
+	local placed, changes = {}, {}
 	for z = minp.z, maxp.z do
 		for y = minp.y, maxp.y do
 			for x = minp.x, maxp.x do
@@ -260,6 +284,7 @@ local function place_one(playername, player, entry, pos, name, def, facing, colo
 				local new = core.get_node(p)
 				if new.name ~= old.name or new.param2 ~= old.param2 then
 					entry:add_node_snapshot(p, old)
+					changes[#changes + 1] = {pos = p, old = old, new = new}
 					-- color the parts that have a palette (undo restores the snapshot taken above)
 					if color ~= nil and llm.color.colorable(new.name) then
 						local cok, n2, p2 = pcall(llm.color.apply, p, color)
@@ -279,6 +304,10 @@ local function place_one(playername, player, entry, pos, name, def, facing, colo
 			end
 		end
 	end
+
+	-- the item's own code may have kept other mods' databases in sync already (after_place_node), or not
+	-- (plain core.set_node): report the changes to the write hooks either way
+	llm.write_hooks.notify(changes)
 
 	if not ok then
 		res.error = "placing failed: " .. tostring(err)

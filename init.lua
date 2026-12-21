@@ -15,6 +15,11 @@ dofile(MP .. "/privs.lua")
 dofile(MP .. "/api.lua")
 dofile(MP .. "/tools/init.lua")
 dofile(MP .. "/skills/init.lua")
+
+-- integrations with other mods
+if core.get_modpath("advtrains") then
+	dofile(MP .. "/compat/advtrains.lua")
+end
 dofile(MP .. "/notes.lua")
 dofile(MP .. "/storage.lua")
 dofile(MP .. "/session.lua")

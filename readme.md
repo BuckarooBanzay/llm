@@ -244,8 +244,9 @@ Skills are short guides for one kind of build. Built in: `house`, `tower`, `brid
 mesecons installed), `scifi` (sliding doors, windows and lights of scifi_nodes; only with scifi_nodes installed),
 `factory_bridges` (steel catwalks, stairs, caged ladders and trapdoors; only with factory_bridges installed),
 `moreblocks` (slope roofs with hips and valleys, trim; only with moreblocks installed), `unifieddyes` (colored
-furniture and blocks; only with unifieddyes installed) and `elevator` (elevators between floors; only with the elevator
-mod installed). The system prompt lists only their names
+furniture and blocks; only with unifieddyes installed), `elevator` (elevators between floors; only with the elevator
+mod installed) and `advtrains` (railways: track lines, curves, switches, slopes, stations; only with
+[advtrains](#advtrains) installed). The system prompt lists only their names
 and descriptions, so it stays the same and cacheable; the model reads a skill's text with the `load_skill` tool when a
 task matches. A skill stays loaded for the whole chat: when the history is trimmed (`llm.max_history`), skills loaded
 in the dropped messages are added to the system prompt instead.
@@ -334,6 +335,41 @@ llm.register_tool("my_tool", {
 ```
 
 `llm.vm.write(playername, pos1, pos2, fn)` is the protection-checked, undoable bulk writer used by the built-in tools.
+
+## Mods that track node positions
+
+The build tools write with VoxelManip or `core.set_node`, which runs no `after_place_node` and no `on_dignode`. Mods
+that keep their own database of node positions register a write hook to hear about every change the build tools,
+`place_item` and `undo` make to their nodes:
+
+```lua
+llm.register_on_write({
+	nodes = {"group:my_tracked", "mymod:node"}, -- a change is reported when its old or new node is one of these
+	-- optional, before a build tool changes the node: a reason string refuses the change (reported to the model as
+	-- skipped_refused / refused_because); not asked for undo and for what an item's own on_place wrote
+	check = function(playername, pos, oldnode, newnode) end,
+	on_change = function(pos, oldnode, newnode) end, -- after the change is in the map
+})
+```
+
+`llm.place.register_floor_item(name)` makes `place_item` point at the node below the position (for items that place
+at `pointed_thing.above` on the ground), `llm.place.register_direct_node(name)` lets the build tools write a node
+that otherwise counts as a part of its item (a hidden node that drops a different craftitem).
+
+### advtrains
+
+With [advtrains](https://content.luanti.org/packages/orwell/advtrains/) installed (`compat/advtrains.lua`):
+
+* Tracks written or removed by any build tool or by `undo` are kept in advtrains' node database, so trains see them
+  right away (and don't drive on removed ones).
+* Changing a track needs the `track_builder` privilege, and tracks with a train, a track circuit break or a signal
+  influence point on them are left alone.
+* `place_item` uses the track placers (`advtrains:dtrack_placer`, `advtrains:dtrack_slopeplacer` and the other
+  placers) like a player placing them on the ground, so new tracks connect to their neighbours and pick curves.
+* Plain tracks (straights, curves, switches, slopes, bumpers) can be written directly with `set_nodes`. ATC, LuaATC,
+  stop and detector rails set up metadata in their own placement code and still need their placer.
+* Placers used more than about `active_block_range` mapblocks away from the player only update the database; the
+  node appears when its mapblock is loaded again (advtrains does this, not the mod).
 
 ## License
 

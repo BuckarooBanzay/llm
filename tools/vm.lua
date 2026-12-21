@@ -63,6 +63,9 @@ function vm.write(playername, p1, p2, fn, opts)
 	local pos = vector.new(0, 0, 0)
 	-- overwritten door/bed halves, to clean up their other half afterwards
 	local part_cids, overwritten = llm.place.part_cids(), {}
+	-- changes of nodes other mods watch (llm.register_on_write), reported after the write
+	local hooks = llm.write_hooks
+	local watched, hooked, refused = hooks.watched(), {}, hooks.refusals()
 	for z = minp.z, maxp.z do
 		for y = minp.y, maxp.y do
 			local vi = area:index(minp.x, y, z)
@@ -79,12 +82,26 @@ function vm.write(playername, p1, p2, fn, opts)
 						local placed = true
 						if data[vi] ~= cid or param2[vi] ~= np2 then
 							pos.x, pos.y, pos.z = x, y, z
+							local hook_defs = (watched[data[vi]] or watched[cid])
+								and hooks.defs_for(data[vi], cid)
+							local reason = hook_defs
+								and hooks.check(playername, pos, hook_defs, data[vi], param2[vi], cid, np2)
 							if check_protection and core.is_protected(pos, playername) then
 								protected = protected + 1
+								placed = false
+							elseif reason then
+								hooks.add_refusal(refused, reason)
 								placed = false
 							else
 								if part_cids[data[vi]] and data[vi] ~= cid then
 									overwritten[#overwritten + 1] = vector.new(x, y, z)
+								end
+								if hook_defs then
+									hooked[#hooked + 1] = {
+										pos = vector.new(x, y, z),
+										old = {name = core.get_name_from_content_id(data[vi]), param2 = param2[vi]},
+										new = {name = core.get_name_from_content_id(cid), param2 = np2},
+									}
 								end
 								data[vi] = cid
 								param2[vi] = np2
@@ -105,6 +122,7 @@ function vm.write(playername, p1, p2, fn, opts)
 		manip:set_param2_data(param2)
 		manip:write_to_map(true)
 		manip:update_liquids()
+		hooks.notify(hooked)
 		orphan_warnings = #overwritten > 0 and llm.place.fix_orphans(playername, overwritten, entry)
 		if not opts.undo then
 			llm.undo.commit(entry)
@@ -115,6 +133,7 @@ function vm.write(playername, p1, p2, fn, opts)
 	if protected > 0 then res.skipped_protected = protected end
 	if unloaded > 0 then res.skipped_unloaded = unloaded end
 	if outside > 0 then vm.add_outside(res, outside) end
+	hooks.add_to_result(res, refused)
 	if orphan_warnings then llm.rotation.add_warnings(res, orphan_warnings) end
 	if not opts.tracker then tracker:finish(res) end
 	return res
@@ -133,10 +152,16 @@ function vm.set_list(playername, list, opts)
 	local tracker = opts.tracker or llm.rotation.tracker()
 	local changed, protected, unloaded, outside = 0, 0, 0, 0
 	local part_cids, overwritten = llm.place.part_cids(), {}
+	local hooks = llm.write_hooks
+	local watched, refused = hooks.watched(), hooks.refusals()
 	local task_area = util.task_area()
 	for _, n in ipairs(list) do
 		local name = util.node_name(n.name)
+		local np2 = n.param2 or 0
 		local cur = core.get_node(n.pos)
+		local cur_cid, cid = core.get_content_id(cur.name), core.get_content_id(name)
+		local hook_defs = (watched[cur_cid] or watched[cid]) and hooks.defs_for(cur_cid, cid)
+		local changes = cur.name ~= name or cur.param2 ~= np2
 		if task_area and not util.in_area(task_area, n.pos.x, n.pos.y, n.pos.z) then
 			outside = outside + 1
 		elseif cur.name == "ignore" then
@@ -144,15 +169,25 @@ function vm.set_list(playername, list, opts)
 		elseif core.is_protected(n.pos, playername) then
 			protected = protected + 1
 		else
-			if cur.name ~= name or cur.param2 ~= (n.param2 or 0) then
-				entry:add_node(n.pos)
-				if cur.name ~= name and part_cids[core.get_content_id(cur.name)] then
-					overwritten[#overwritten + 1] = n.pos
+			local reason = changes and hook_defs
+				and hooks.check(playername, n.pos, hook_defs, cur_cid, cur.param2, cid, np2)
+			if reason then
+				hooks.add_refusal(refused, reason)
+			else
+				if changes then
+					entry:add_node(n.pos)
+					if cur.name ~= name and part_cids[cur_cid] then
+						overwritten[#overwritten + 1] = n.pos
+					end
+					local node = {name = name, param2 = np2}
+					core.set_node(n.pos, node)
+					if hook_defs then
+						hooks.notify({{pos = vector.copy(n.pos), old = cur, new = node}})
+					end
+					changed = changed + 1
 				end
-				core.set_node(n.pos, {name = name, param2 = n.param2 or 0})
-				changed = changed + 1
+				tracker:add(name, np2, n.pos.x, n.pos.y, n.pos.z)
 			end
-			tracker:add(name, n.param2 or 0, n.pos.x, n.pos.y, n.pos.z)
 		end
 	end
 	local orphan_warnings = #overwritten > 0 and llm.place.fix_orphans(playername, overwritten, entry)
@@ -164,6 +199,7 @@ function vm.set_list(playername, list, opts)
 	if protected > 0 then res.skipped_protected = protected end
 	if unloaded > 0 then res.skipped_unloaded = unloaded end
 	if outside > 0 then vm.add_outside(res, outside) end
+	hooks.add_to_result(res, refused)
 	if not opts.tracker then tracker:finish(res) end
 	return res
 end

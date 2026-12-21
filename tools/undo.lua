@@ -116,15 +116,25 @@ local function restore_box(part)
 	local data = manip:get_data()
 	local param2 = manip:get_param2_data()
 	local ignore = core.CONTENT_IGNORE
+	-- changes of nodes other mods watch (llm.register_on_write)
+	local watched, hooked = llm.write_hooks.watched(), {}
 	local i = 0
 	for z = part.minp.z, part.maxp.z do
 		for y = part.minp.y, part.maxp.y do
 			local vi = area:index(part.minp.x, y, z)
-			for _ = part.minp.x, part.maxp.x do
+			for x = part.minp.x, part.maxp.x do
 				i = i + 1
-				if part.data[i] ~= ignore and data[vi] ~= ignore then
-					data[vi] = part.data[i]
-					param2[vi] = part.param2[i]
+				local cid, p2 = part.data[i], part.param2[i]
+				if cid ~= ignore and data[vi] ~= ignore then
+					if (watched[cid] or watched[data[vi]]) and (cid ~= data[vi] or p2 ~= param2[vi]) then
+						hooked[#hooked + 1] = {
+							pos = vector.new(x, y, z),
+							old = {name = core.get_name_from_content_id(data[vi]), param2 = param2[vi]},
+							new = {name = core.get_name_from_content_id(cid), param2 = p2},
+						}
+					end
+					data[vi] = cid
+					param2[vi] = p2
 				end
 				vi = vi + 1
 			end
@@ -134,6 +144,7 @@ local function restore_box(part)
 	manip:set_param2_data(param2)
 	manip:write_to_map(true)
 	manip:update_liquids()
+	llm.write_hooks.notify(hooked)
 end
 
 local function restore(entry)
@@ -142,7 +153,9 @@ local function restore(entry)
 		if part.type == "box" then
 			restore_box(part)
 		elseif part.node.name ~= "ignore" then
+			local old = core.get_node(part.pos)
 			core.set_node(part.pos, part.node)
+			llm.write_hooks.notify({{pos = part.pos, old = old, new = part.node}})
 		end
 	end
 end
