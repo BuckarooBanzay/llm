@@ -20,10 +20,16 @@ dofile(MP .. "/skills/init.lua")
 if core.get_modpath("advtrains") then
 	dofile(MP .. "/compat/advtrains.lua")
 end
+if core.get_modpath("pipeworks") then
+	dofile(MP .. "/compat/pipeworks.lua")
+end
 
 if core.get_modpath("mtt") and mtt.enabled then
 	if core.get_modpath("advtrains") then
 		dofile(MP .. "/compat/advtrains.spec.lua")
+	end
+	if core.get_modpath("pipeworks") then
+		dofile(MP .. "/compat/pipeworks.spec.lua")
 	end
 end
 dofile(MP .. "/notes.lua")

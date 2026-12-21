@@ -58,6 +58,14 @@ function place.register_direct_node(name)
 	end
 end
 
+-- Mark a node as working only when placed through its item, like SETUP_ITEMS: its after_place_node needs
+-- the placer (owner, facing from the look direction). The build tools send it to place_item.
+-- opts = {floor = true} to place it pointing at the node below, like floor_doors
+function place.register_setup_item(name, opts)
+	SETUP_ITEMS[name] = opts or {}
+	parts = nil -- classify again
+end
+
 local function is_node_door(name, def)
 	local g = def.groups or {}
 	local drop = type(def.drop) == "string" and def.drop:match("^%S+") or nil
@@ -139,6 +147,8 @@ function place.refusal(name)
 	elseif item == false then
 		return ("'%s' is only one part of a door, bed or similar object: place the whole item "
 			.. "(e.g. doors:door_wood) with place_item"):format(name)
+	elseif multi[name] and SETUP_ITEMS[name] then
+		return ("'%s' sets itself up when placed (owner, connections): use place_item"):format(name)
 	elseif multi[name] then
 		return ("'%s' places more than one node: use place_item"):format(name)
 	end

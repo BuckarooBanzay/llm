@@ -455,7 +455,7 @@ local function commit(playername, ctx)
 			local pos = vector.new(x, y, z)
 			local cur = core.get_node_or_nil(pos)
 			if not cur or cur.name ~= name then
-				construct[#construct + 1] = pos
+				construct[#construct + 1] = {pos = pos, old = cur and cur.name}
 			end
 		end
 	end
@@ -476,10 +476,14 @@ local function commit(playername, ctx)
 		protected = protected + (r.skipped_protected or 0)
 		unloaded = unloaded + (r.skipped_unloaded or 0)
 	end
-	for _, pos in ipairs(construct) do
-		local name = core.get_node(pos).name
-		if name == names[hash(pos.x, pos.y, pos.z)] then
-			core.registered_nodes[name].on_construct(pos)
+	for _, c in ipairs(construct) do
+		-- written (not protected or unloaded): the node changed. A write hook may have swapped it for a
+		-- variant already (connected pipeworks tubes): construct what is there now.
+		local name = core.get_node(c.pos).name
+		local def = core.registered_nodes[name]
+		if (name == names[hash(c.pos.x, c.pos.y, c.pos.z)] or (c.old and name ~= c.old))
+				and def and def.on_construct then
+			def.on_construct(c.pos)
 		end
 	end
 

@@ -245,8 +245,9 @@ mesecons installed), `scifi` (sliding doors, windows and lights of scifi_nodes; 
 `factory_bridges` (steel catwalks, stairs, caged ladders and trapdoors; only with factory_bridges installed),
 `moreblocks` (slope roofs with hips and valleys, trim; only with moreblocks installed), `unifieddyes` (colored
 furniture and blocks; only with unifieddyes installed), `elevator` (elevators between floors; only with the elevator
-mod installed) and `advtrains` (railways: track lines, curves, switches, slopes, stations, trains; only with
-[advtrains](#advtrains) installed). The system prompt lists only their names
+mod installed), `advtrains` (railways: track lines, curves, switches, slopes, stations, trains; only with
+[advtrains](#advtrains) installed) and `pipeworks` (item tubes, sorting, filter injectors, water pipes; only with
+[pipeworks](#pipeworks) installed). The system prompt lists only their names
 and descriptions, so it stays the same and cacheable; the model reads a skill's text with the `load_skill` tool when a
 task matches. A skill stays loaded for the whole chat: when the history is trimmed (`llm.max_history`), skills loaded
 in the dropped messages are added to the system prompt instead.
@@ -354,7 +355,9 @@ llm.register_on_write({
 
 `llm.place.register_floor_item(name)` makes `place_item` point at the node below the position (for items that place
 at `pointed_thing.above` on the ground), `llm.place.register_direct_node(name)` lets the build tools write a node
-that otherwise counts as a part of its item (a hidden node that drops a different craftitem).
+that otherwise counts as a part of its item (a hidden node that drops a different craftitem),
+`llm.place.register_setup_item(name)` sends a node to `place_item` because its `after_place_node` needs the placer
+(owner, facing from the look direction).
 
 ### advtrains
 
@@ -385,10 +388,20 @@ With [advtrains](https://content.luanti.org/packages/orwell/advtrains/) installe
   default the one with room behind and the longer track ahead. Trains are not covered by `undo`: `remove_train`
   removes one (by id or a position it stands on; own trains only, all with `train_admin`, not with players aboard).
 
+### pipeworks
+
+With [pipeworks](https://content.luanti.org/packages/VanessaE/pipeworks/) installed (`compat/pipeworks.lua`):
+
+* Tubes, pipes and the devices they connect to, written or removed by any build tool or by `undo`, run pipeworks'
+  own neighbour scan, so tube and pipe lines connect (and reconnect after a removal) as if a player placed them.
+  `build_script` runs `on_construct` of the connected variant (sorting tubes keep their inventory).
+* Filter injectors, node breakers, deployers, dispensers and teleport tubes store their owner (and the wielders
+  their facing) when placed: the build tools send them to `place_item`.
+
 ## Tests
 
 Integration tests use [mtt](https://github.com/BuckarooBanzay/mtt): enable the `mtt` mod in a world with
-advtrains and minetest_game and start a server with `mtt_enable = true` and `mtt_filter = llm` (singlenode
+advtrains, pipeworks and minetest_game and start a server with `mtt_enable = true` and `mtt_filter = llm` (singlenode
 mapgen). It runs the tests and exits with code 0 on success.
 
 ## License
