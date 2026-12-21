@@ -762,16 +762,11 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 
 	if st.view == "skills" then
 		local ss = skills_session(name)
-		if fields.skills_scroll and not (fields.skills_back or fields.skills_default) then
-			local value = tonumber(fields.skills_scroll:match(":(%d+)"))
-			local changed = false
-			for field in pairs(fields) do
-				if field:match("^sk_") then changed = true end
-			end
-			if value and not changed then
-				st.skills_scroll = value
-				return true
-			end
+		-- the scrollbar's value comes with every button press ("VAL:n"); "CHG:n" only when it was scrolled
+		local value = fields.skills_scroll and tonumber(fields.skills_scroll:match(":(%d+)"))
+		if value then
+			st.skills_scroll = value
+			if fields.skills_scroll:sub(1, 4) == "CHG:" then return true end
 		end
 		if not ss or fields.skills_back then
 			st.view = nil
@@ -816,10 +811,9 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 		end
 	end
 
-	-- scrollbar movement: remember position, no redraw
-	if fields.hist and not (fields.send or fields.key_enter_field or fields.rename or fields.clear
-			or fields.close_session or fields.stop or fields.plan_toggle or fields.input_toggle or fields.skills
-			or fields.skill_draft or option) then
+	-- scrollbar movement: remember position, no redraw. The value comes with every button press ("VAL:n"),
+	-- "CHG:n" only when the scrollbar itself was moved.
+	if fields.hist and fields.hist:sub(1, 4) == "CHG:" then
 		local value = tonumber(fields.hist:match(":(%d+)"))
 		local tab = tonumber(fields.tabs)
 		if value and (not tab or tab == pdata.current) then

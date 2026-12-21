@@ -224,8 +224,14 @@ local function check_formspec(fs)
 	end
 end
 
--- sends fields to the chat window as if the player clicked; returns the formspec shown next
+local last_shown -- the formspec the last click showed
+
+-- sends fields to the chat window as if the player clicked; returns the formspec shown next. Like a client, it
+-- also sends the value of each scrollbar of the formspec shown before ("VAL:n": it was not scrolled).
 local function click(fields)
+	for scrollbar in (last_shown or ""):gmatch("scrollbar%[[^;]*;[^;]*;[^;]*;([%w_]+);") do
+		fields[scrollbar] = fields[scrollbar] or "VAL:0"
+	end
 	local shown
 	local orig = core.show_formspec
 	core.show_formspec = function(_, _, fs) shown = fs end -- luacheck: ignore 122
@@ -238,6 +244,7 @@ local function click(fields)
 	core.show_formspec = orig -- luacheck: ignore 122
 	assert(ok, err)
 	if shown then check_formspec(shown) end
+	last_shown = shown
 	return shown
 end
 
