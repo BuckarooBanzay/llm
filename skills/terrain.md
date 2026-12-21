@@ -1,7 +1,7 @@
 ---
 name: terrain
-description: Landscaping: levelling ground, gardens, ponds, hills, planting flowers, grass and bushes
-keywords: terrain, landscape, landscaping, terraform, flatten, garden, pond, lake, hill, park, meadow, plants, flowers
+description: Landscaping: levelling ground, gardens, ponds, hills, forests, planting trees, flowers, grass and bushes
+keywords: terrain, landscape, landscaping, terraform, flatten, garden, pond, lake, hill, park, meadow, plants, flowers, tree, forest
 ---
 ## Plan
 - Read the ground with get_heightmap and what grows there with find_nodes (grass, dirt, sand, snow): use the
@@ -18,6 +18,9 @@ keywords: terrain, landscape, landscaping, terraform, flatten, garden, pond, lak
   1 per node where it should be walkable.
 - Garden: beds of dirt bordered by a low wall or slabs, a gravel path through it, then scatter(...) flowers,
   grass and bushes on the grass only.
+- Trees, forests, natural vegetation: list_plants (what grows in this biome), then place_plant: one tree at pos,
+  or kind/name with count over a box (pos1, pos2) for a forest or meadow. Never build trees node by node.
+  Planted after the terrain is shaped: they need the biome's ground node (dirt with grass, snow, sand) on top.
 
 ## Check
 - render_view from the top and a side: no holes, no floating blocks, smooth edges to the old terrain.

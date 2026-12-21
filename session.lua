@@ -228,6 +228,11 @@ local function system_prompt(playername, s, reloaded, hidden)
 			.. "place copies with load_schematic (as saved, no rotation). Check a schematic's size with "
 			.. "inspect_schematic before placing it."
 	end
+	if has_tool("place_plant") then
+		extras[#extras + 1] = "- Trees, bushes, grass and flowers: list_plants shows what the game grows in the local "
+			.. "biome; place_plant plants them like the mapgen does (one at pos, or count scattered over a box). "
+			.. "Don't build trees by hand."
+	end
 	if has_tool("run_lua") then
 		extras[#extras + 1] = "- run_lua is unsandboxed: use it only when no other tool can do the job; its direct "
 			.. "core.* calls cannot be undone."

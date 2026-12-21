@@ -95,6 +95,17 @@ Build: `set_node`, `set_nodes`, `fill_area`, `remove_area`, `replace_in_area`, `
 
 Shapes: `sphere`, `dome`, `cylinder`, `line`, `pyramid`, `walls`, `roof` (gable/hip/flat, uses stairs)
 
+Plants: `list_plants` lists the trees, shrubs and plants the game's mapgen grows (its registered decorations), by
+default only those of the biome at a position, with their size, main nodes and the ground they grow on.
+`place_plant` plants one at a position (the ground is searched up or down from it, skipping leaves and trunks) or
+scatters `count` of them over the free ground of a box, keeping them apart by their width (or `spacing`). Without a
+name it picks plants of a `kind` (tree, shrub, plant, other) that grow in the local biome on that ground, as common
+as the mapgen makes them; named plants are placed anywhere, with a warning when they are out of their biome. It
+follows the engine's decoration placement (`place_offset_y`, `place_center_x/y/z`, rotation with param2, node and
+y-slice probabilities, `replacements`, `force_place`) but writes through the protected, undoable build writer and
+fills only air and soft nodes (grass, snow layers). Simple decorations (grass, flowers, papyrus, cactus columns)
+work too; L-system decorations and ceiling decorations are not offered.
+
 View: `render_view` shows a box (max 64 per axis) from the top or a side as a character grid with legend, which works
 with every model. With `llm.vision = true` and the optional [isogen](https://content.minetest.net/packages/buckaroobanzay/isogen)
 mod it renders PNG images instead, including isometric views from each corner. Images go to the model as a user message
