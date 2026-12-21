@@ -93,49 +93,83 @@ function llm.register_skill(name, def)
 	llm.skills[name] = skill
 end
 
--- Personal skills: written by a player in game, seen only by that player. One with the name of a global skill
--- replaces it for that player.
-local MAX_PERSONAL = 30
+-- Skills written in game, kept in the mod storage:
+-- personal ("mine"): written by a player, seen only by that player;
+-- shared: written by players with the llm_skills privilege, seen by everyone.
+-- A player gets their own skill of a name first, then the shared one, then the global one (built-in, world, mod).
+local MAX_SKILLS = {mine = 30, shared = 100}
 local MAX_SKILL_BYTES = 6000 -- body + script
 local MAX_DESCRIPTION = 300
-local personal = {} -- playername -> {defs = {name -> stored def}, skills = {name -> skill}}
+local stores = {} -- storage key -> {defs = {name -> stored def}, skills = {name -> skill}, source = "mine" | "shared"}
 
-local function compile_personal(name, def)
+-- stored def: {description, body, keywords, requires, script, version, updated, author}
+local function compile_stored(name, def, source)
 	local skill = compile(name, def)
-	skill.source = "mine"
+	skill.source = source
 	skill.version = def.version or 1
 	skill.updated = def.updated
-	skill.rev = "mine:" .. skill.version
+	skill.author = def.author
+	-- what a chat records when it loads the skill, to notice later changes
+	skill.rev = source .. ":" .. skill.version
 	return skill
 end
 
-local function personal_of(playername)
-	local p = personal[playername]
-	if p then return p end
-	p = {defs = llm.storage_load_skills(playername) or {}, skills = {}}
-	for name, def in pairs(p.defs) do
-		local ok, skill = pcall(compile_personal, name, def)
+local function open_store(key, source)
+	local store = stores[key]
+	if store then return store end
+	store = {defs = llm.storage_load_skills(key) or {}, skills = {}, source = source, key = key}
+	for name, def in pairs(store.defs) do
+		local ok, skill = pcall(compile_stored, name, def, source)
 		if ok then
-			p.skills[name] = skill
+			store.skills[name] = skill
 		else
-			core.log("warning", "[llm] skipping personal skill " .. name .. " of " .. playername .. ": "
-				.. tostring(skill))
+			core.log("warning", "[llm] skipping skill " .. name .. " (" .. key .. "): " .. tostring(skill))
 		end
 	end
-	personal[playername] = p
-	return p
+	stores[key] = store
+	return store
 end
 
--- the skill a player gets for a name: their own, else the global one
+local function personal_of(playername)
+	return open_store("player:" .. playername, "mine")
+end
+
+local function shared_store()
+	return open_store("shared", "shared")
+end
+
+-- the store of a scope ("mine" or "shared")
+local function store_of(playername, scope)
+	if scope == "shared" then return shared_store() end
+	return personal_of(playername)
+end
+
+-- the skill a player gets for a name: their own, else the shared one, else the global one
 function llm.get_skill(playername, name)
 	if playername then
 		local skill = personal_of(playername).skills[name]
 		if skill then return skill end
 	end
-	return llm.skills[name]
+	return shared_store().skills[name] or llm.skills[name]
 end
 
--- the editable fields of a skill (the player's own or a global one), for the editor: {name, description,
+-- the skill that a player's own or a shared skill of this name replaces (nil if none)
+function llm.replaced_skill(playername, name)
+	local skill = llm.get_skill(playername, name)
+	if not skill then return nil end
+	if skill.source == "mine" then
+		return shared_store().skills[name] or llm.skills[name]
+	elseif skill.source == "shared" then
+		return llm.skills[name]
+	end
+end
+
+-- whether a player may change the skills of a scope
+function llm.can_edit_skills(playername, scope)
+	return scope == "mine" or core.check_player_privs(playername, {llm_skills = true})
+end
+
+-- the editable fields of a skill (the one the player gets for the name), for the editor: {name, description,
 -- keywords, requires, body, script} with keywords and requires as comma separated text; nil if unknown
 function llm.skill_fields(playername, name)
 	local skill = llm.get_skill(playername, name)
@@ -150,8 +184,8 @@ function llm.skill_fields(playername, name)
 	}
 end
 
--- checks editor fields and builds the skill they describe; returns skill or nil, error message
-local function check_fields(fields)
+-- checks editor fields and builds the skill they describe; returns skill, nil, def or nil, error message
+local function check_fields(fields, source)
 	local name = (fields.name or ""):trim()
 	if not name:match("^[%w_%-]+$") or #name > 40 then
 		return nil, "The name may only use letters, digits, _ and - (at most 40 characters)."
@@ -173,7 +207,7 @@ local function check_fields(fields)
 		requires = fields.requires or "",
 		script = (fields.script or ""):trim() ~= "" and fields.script or nil,
 	}
-	local ok, skill = pcall(compile_personal, name, def)
+	local ok, skill = pcall(compile_stored, name, def, source or "mine")
 	if not ok then
 		return nil, tostring(skill)
 	end
@@ -187,50 +221,110 @@ function llm.preview_skill(fields)
 	return llm.skill_text(skill)
 end
 
--- saves editor fields as a personal skill. old_name: the personal skill being edited (renamed when the name
--- differs). Returns the saved skill, or nil and an error message.
-function llm.save_personal_skill(playername, fields, old_name)
-	local skill, err, def = check_fields(fields)
+-- saves editor fields as a skill of a scope ("mine" or "shared"). old = {scope =, name =}: the stored skill being
+-- edited, removed when the scope or the name differs. Returns the saved skill, or nil and an error message.
+function llm.save_skill(playername, scope, fields, old)
+	if scope ~= "mine" and scope ~= "shared" then return nil, "unknown scope '" .. tostring(scope) .. "'" end
+	if not llm.can_edit_skills(playername, scope) or (old and not llm.can_edit_skills(playername, old.scope)) then
+		return nil, "Shared skills need the llm_skills privilege."
+	end
+	local skill, err, def = check_fields(fields, scope)
 	if not skill then return nil, err end
 	local name = skill.name
-	local p = personal_of(playername)
-	if name ~= old_name and p.defs[name] then
-		return nil, "You already have a skill named '" .. name .. "'."
+	local store = store_of(playername, scope)
+	local old_store = old and store_of(playername, old.scope)
+	local same = old_store == store and old.name == name
+	if not same and store.defs[name] then
+		return nil, (scope == "shared" and "There is a shared skill named '%s' already."
+			or "You already have a skill named '%s'."):format(name)
 	end
 	local count = 0
-	for _ in pairs(p.defs) do count = count + 1 end
-	if not p.defs[name] and not (old_name and p.defs[old_name]) and count >= MAX_PERSONAL then
-		return nil, "You have " .. MAX_PERSONAL .. " skills already: delete one first."
+	for _ in pairs(store.defs) do count = count + 1 end
+	local moved_within = old_store == store and old.name and store.defs[old.name]
+	if not store.defs[name] and not moved_within and count >= MAX_SKILLS[scope] then
+		return nil, ("There are %d %s skills already: delete one first."):format(MAX_SKILLS[scope],
+			scope == "shared" and "shared" or "of your")
 	end
-	local prev = p.defs[name] or (old_name and p.defs[old_name])
+	local prev = old_store and old.name and old_store.defs[old.name]
 	def.version = (prev and prev.version or 0) + 1
 	def.updated = os.time()
-	if old_name and old_name ~= name then
-		p.defs[old_name] = nil
-		p.skills[old_name] = nil
+	def.author = playername
+	if old_store and not same and old_store.defs[old.name] then
+		old_store.defs[old.name] = nil
+		old_store.skills[old.name] = nil
+		if old_store ~= store then llm.storage_save_skills(old_store.key, old_store.defs) end
 	end
-	p.defs[name] = def
-	skill = compile_personal(name, def)
-	p.skills[name] = skill
-	llm.storage_save_skills(playername, p.defs)
+	store.defs[name] = def
+	skill = compile_stored(name, def, scope)
+	store.skills[name] = skill
+	llm.storage_save_skills(store.key, store.defs)
 	return skill
 end
 
--- deletes a personal skill (a global skill of the same name is used again); returns true or false, message
-function llm.delete_personal_skill(playername, name)
-	local p = personal_of(playername)
-	if not p.defs[name] then
-		return false, "You have no skill named '" .. name .. "'."
+-- deletes a stored skill (a skill of the same name further down is used again); returns true or false, message
+function llm.delete_skill(playername, scope, name)
+	if not llm.can_edit_skills(playername, scope) then
+		return false, "Shared skills need the llm_skills privilege."
 	end
-	p.defs[name] = nil
-	p.skills[name] = nil
-	llm.storage_save_skills(playername, p.defs)
+	local store = store_of(playername, scope)
+	if not store.defs[name] then
+		return false, "There is no such skill: '" .. name .. "'."
+	end
+	store.defs[name] = nil
+	store.skills[name] = nil
+	llm.storage_save_skills(store.key, store.defs)
 	return true
+end
+
+function llm.save_personal_skill(playername, fields, old_name)
+	return llm.save_skill(playername, "mine", fields, old_name and {scope = "mine", name = old_name})
+end
+
+function llm.delete_personal_skill(playername, name)
+	return llm.delete_skill(playername, "mine", name)
 end
 
 -- whether a player has a personal skill of that name
 function llm.is_personal_skill(playername, name)
 	return personal_of(playername).defs[name] ~= nil
+end
+
+-- whether there is a shared skill of that name
+function llm.is_shared_skill(name)
+	return shared_store().defs[name] ~= nil
+end
+
+-- a skill as a Markdown skill file (see load_file)
+function llm.skill_markdown(skill)
+	local L = {"---", "name: " .. skill.name, "description: " .. skill.description}
+	if #skill.keywords > 0 then L[#L + 1] = "keywords: " .. table.concat(skill.keywords, ", ") end
+	if #skill.requires > 0 then L[#L + 1] = "requires: " .. table.concat(skill.requires, ", ") end
+	L[#L + 1] = "---"
+	L[#L + 1] = skill.body
+	if skill.script then
+		L[#L + 1] = ""
+		L[#L + 1] = "```lua helpers"
+		L[#L + 1] = skill.script:gsub("%s+$", "")
+		L[#L + 1] = "```"
+	end
+	return table.concat(L, "\n") .. "\n"
+end
+
+-- writes editor fields as <worldpath>/llm_skills/<name>.md (server privilege); returns path or nil, error
+function llm.export_skill(playername, fields)
+	if not core.check_player_privs(playername, {server = true}) then
+		return nil, "Writing to the world folder needs the server privilege."
+	end
+	local skill, err = check_fields(fields)
+	if not skill then return nil, err end
+	local dir = core.get_worldpath() .. "/llm_skills"
+	core.mkdir(dir)
+	local path = dir .. "/" .. skill.name .. ".md"
+	if not core.safe_file_write(path, llm.skill_markdown(skill)) then
+		return nil, "Could not write " .. path .. "."
+	end
+	core.log("action", "[llm] " .. playername .. " wrote skill file " .. path)
+	return path
 end
 
 -- whether the player turned a skill off in a chat session
@@ -249,8 +343,9 @@ function llm.skill_available(playername, name, s)
 	return not skill.privs or core.check_player_privs(playername, skill.privs)
 end
 
--- available skills: the global ones in registration order (the player's own in place of global ones of the
--- same name), then the player's other skills by name. With s: without the ones turned off in that chat.
+-- available skills: the global ones in registration order (a shared or the player's own skill in place of a
+-- global one of the same name), then the other shared skills, then the player's other skills, both by name.
+-- With s: without the ones turned off in that chat.
 function llm.list_skills(playername, s)
 	local res = {}
 	for _, name in ipairs(order) do
@@ -258,13 +353,22 @@ function llm.list_skills(playername, s)
 			res[#res + 1] = llm.get_skill(playername, name)
 		end
 	end
+	local shared = shared_store().skills
+	local extra = {}
+	for name in pairs(shared) do
+		if not llm.skills[name] then extra[#extra + 1] = name end
+	end
+	table.sort(extra)
 	local own = {}
 	for name in pairs(playername and personal_of(playername).skills or {}) do
-		if not llm.skills[name] and llm.skill_available(playername, name, s) then own[#own + 1] = name end
+		if not llm.skills[name] and not shared[name] then own[#own + 1] = name end
 	end
 	table.sort(own)
-	for _, name in ipairs(own) do
-		res[#res + 1] = llm.get_skill(playername, name)
+	for _, name in ipairs(own) do extra[#extra + 1] = name end
+	for _, name in ipairs(extra) do
+		if llm.skill_available(playername, name, s) then
+			res[#res + 1] = llm.get_skill(playername, name)
+		end
 	end
 	return res
 end
@@ -326,12 +430,10 @@ end
 -- ```lua helpers
 -- (optional helper script, see register_skill; removed from the body)
 -- ```
-local function load_file(path, filename, source)
-	local f = io.open(path, "r")
-	if not f then return end
-	local text = f:read("*a"):gsub("\r\n", "\n")
-	f:close()
-
+-- the fields of a Markdown skill file: {name, description, keywords, requires, privs, body, script}; fields the
+-- header does not set are nil
+function llm.parse_skill_markdown(text)
+	text = text:gsub("\r\n", "\n")
 	local fields = {}
 	local head, body = text:match("^%-%-%-\n(.-)\n%-%-%-\n?(.*)$")
 	if head then
@@ -348,16 +450,24 @@ local function load_file(path, filename, source)
 		return ""
 	end)
 
-	local name = fields.name or filename:gsub("%.md$", "")
-	local ok, err = pcall(llm.register_skill, name, {
+	return {
+		name = fields.name,
 		description = fields.description,
-		body = body,
 		keywords = fields.keywords,
 		requires = fields.requires,
 		privs = fields.privs,
+		body = body,
 		script = script,
-		source = source,
-	})
+	}
+end
+
+local function load_file(path, filename, source)
+	local f = io.open(path, "r")
+	if not f then return end
+	local def = llm.parse_skill_markdown(f:read("*a"))
+	f:close()
+	def.source = source
+	local ok, err = pcall(llm.register_skill, def.name or filename:gsub("%.md$", ""), def)
 	if not ok then
 		core.log("warning", "[llm] skipping skill file " .. path .. ": " .. tostring(err))
 	end
@@ -426,5 +536,42 @@ llm.register_tool("load_skill", {
 			return text .. "\n\n(The player changed this skill since you loaded it: follow this version.)"
 		end
 		return text
+	end,
+})
+
+-- a skill draft written by the model; the player reviews and saves it in the skill editor (s.skill_draft)
+llm.register_tool("draft_skill", {
+	available = function(s) return not s.task end,
+	description = "Write a skill draft when the player asks to keep something from this chat as a skill (a "
+		.. "reusable building guide). Write general instructions for that kind of build, in the style of the "
+		.. "skills you know: plan, materials, steps, checks; no coordinates of this chat. The player reviews the "
+		.. "draft in the skill editor (the 'Skill draft' button in the chat window) and saves it: nothing is saved "
+		.. "without them. A new draft replaces the previous one of this chat.",
+	parameters = {
+		type = "object",
+		properties = {
+			name = {type = "string", description = "short name: letters, digits, _ and - only"},
+			description = {type = "string", description = "one line: which tasks the skill is for"},
+			keywords = {type = "string", description = "comma separated words in a request that should select it"},
+			body = {type = "string", description = "the instructions (Markdown, at most about 5000 bytes)"},
+			script = {type = "string", description = "optional helper script: global Lua functions for "
+				.. "build_script, each with '--' comment lines above it"},
+		},
+		required = {"name", "description", "body"},
+	},
+	func = function(_, args, ctx)
+		local s = ctx and ctx.session
+		if not s then util.fail("draft_skill only works in a chat session") end
+		local fields = {}
+		for _, k in ipairs({"name", "description", "keywords", "body", "script"}) do
+			fields[k] = type(args[k]) == "string" and args[k] or ""
+		end
+		fields.name = fields.name:trim()
+		fields.requires = ""
+		local _, err = check_fields(fields)
+		if err then util.fail("the draft is not valid: %s", err) end
+		s.skill_draft = fields
+		return "The draft '" .. fields.name .. "' is ready for the player: they review and save it with the "
+			.. "'Skill draft' button in the chat window. Tell them so; do not repeat the draft."
 	end,
 })

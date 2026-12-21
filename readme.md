@@ -3,7 +3,7 @@
 Chat with an OpenAI-compatible LLM inside Luanti. The model can inspect and build in the world through built-in tools.
 
 * `/llm` opens the chat window. `/llm <message>` sends a message to the current session and opens it.
-  `/llm skills` lists and loads or unloads [skills](#skills). `/llm task <instructions>` starts a
+  `/llm skills` lists, loads, unloads or turns off [skills](#skills); `/llm skills edit` writes your own. `/llm task <instructions>` starts a
   [subtask](#plans-and-subtasks) of the current chat in the background.
 * Chat sessions are tabs (`+` creates a new one). Each tab shows the history, including tool calls and their results.
 * Sessions are stored per player and survive restarts.
@@ -314,6 +314,24 @@ of text and helper script. They are kept in the mod storage, not in files.
 A chat keeps the text a skill had when it was loaded. When you change a skill that a chat has loaded, that chat's
 next message carries the new version with a note that it replaces the earlier one. The skill's helper functions
 change right away.
+
+**Shared skills.** Players with the `llm_skills` privilege (given to the admin and in singleplayer) choose
+"Every player (shared)" at the top of the editor to save a skill for everybody. Shared skills replace built-in, world
+and mod skills of the same name; a player's own skill replaces a shared one for that player. Only `llm_skills`
+players can edit or delete them (others can Customize a copy), and there can be up to 100. The panel shows who last
+changed a shared skill (the button's tooltip has the time), and `[script]` in front of the description marks
+skills with a helper script. A helper script runs in `build_script` with the rights of the player whose chat uses it,
+the same as code the model writes there. Saving one of your own skills as shared moves it.
+
+**Skills from a chat.** Ask the assistant to keep what worked as a skill ("save this house style as a skill"): it
+writes a draft with the `draft_skill` tool, and a **Skill draft** button appears in the toolbar (or use
+`/llm skills draft`). The draft opens in the editor; nothing is saved until you press Save. Discard throws it away, a
+new draft replaces the previous one, and subtasks cannot write drafts.
+
+**Files.** **Read file** fills in all fields from a skill file (the format below) pasted into Instructions.
+Players with the `server` privilege get **To world folder**, which writes the skill to
+`<worldpath>/llm_skills/<name>.md`. That file is read at the next start, and a shared or personal skill of the same
+name still comes first.
 
 ### Skill files
 

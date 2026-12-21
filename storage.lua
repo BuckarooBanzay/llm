@@ -48,7 +48,7 @@ function llm.storage_save(playername, pdata)
 		sessions[i] = {id = s.id, uid = s.uid, title = s.title, messages = stored, skills = s.skills,
 			pending_skills = s.pending_skills, dropped_skills = s.dropped_skills, skills_off = s.skills_off,
 			waiting = s.waiting, origin = s.origin, plan = s.plan, parent_uid = s.parent_uid, task = s.task,
-			depth = s.depth, subtasks = s.subtasks}
+			depth = s.depth, subtasks = s.subtasks, skill_draft = s.skill_draft}
 	end
 	storage:set_string(key(playername), core.serialize({
 		sessions = sessions,
@@ -58,23 +58,19 @@ function llm.storage_save(playername, pdata)
 	}))
 end
 
--- personal skills of a player (see llm.save_personal_skill): name -> {description, body, keywords, requires,
--- script, version, updated}
-local function skills_key(playername)
-	return "skills:player:" .. playername
-end
-
-function llm.storage_load_skills(playername)
-	local s = storage:get_string(skills_key(playername))
+-- skills written in game (see llm.save_skill), store "player:<name>" or "shared": name -> {description, body,
+-- keywords, requires, script, version, updated, author}
+function llm.storage_load_skills(store)
+	local s = storage:get_string("skills:" .. store)
 	if s == "" then return nil end
 	local data = core.deserialize(s, true)
 	if type(data) ~= "table" then
-		core.log("warning", "[llm] could not load the skills of " .. playername)
+		core.log("warning", "[llm] could not load the skills " .. store)
 		return nil
 	end
 	return data
 end
 
-function llm.storage_save_skills(playername, defs)
-	storage:set_string(skills_key(playername), next(defs) and core.serialize(defs) or "")
+function llm.storage_save_skills(store, defs)
+	storage:set_string("skills:" .. store, next(defs) and core.serialize(defs) or "")
 end

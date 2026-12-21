@@ -1,8 +1,10 @@
 # Proposal: user-editable skills, selectable per chat
 
-Status: phases 1 and 2 implemented (2026-12-21); phase 3 is a proposal. Differences from this text: the panel and
-the editor are views of the chat window (`llm:main`), not separate formspecs; the skills row under the toolbar is
-replaced by a count on the Skills button; global skills have the revision `global`, personal ones `mine:<version>`.
+Status: implemented (2026-12-21). Differences from this text: the panel and the editor are views of the chat window
+(`llm:main`), not separate formspecs; the skills row under the toolbar is replaced by a count on the Skills button;
+revisions are `global`, `shared:<version>` and `mine:<version>`; `author` is whoever saved last; "Save as skill" is
+the `draft_skill` tool plus a "Skill draft" toolbar button (no extra button that asks the model); export writes the
+fields in the editor (personal or shared) and needs `server`.
 
 Skills already exist and can already be chosen per chat, but only by typing commands. Only the server admin can
 change them:

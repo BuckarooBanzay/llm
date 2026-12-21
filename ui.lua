@@ -270,17 +270,29 @@ local function skills_formspec(name, s)
 		local title_color = row.unavailable and "#9a9a9a" or (row.state == "off" and "#b07070" or "#e8e8e8")
 		fs[#fs + 1] = ("label[3.6,%f;%s]"):format(y + 0.3, core.colorize(title_color, esc(shorten(row.name, 22))))
 		if row.source then
-			local source = row.source == "mine" and (row.replaces and "mine (custom)" or "mine") or row.source
-			fs[#fs + 1] = ("label[6.3,%f;%s]"):format(y + 0.3,
-				core.colorize(row.source == "mine" and "#a6e22e" or "#808080", esc(source)))
+			local source, color = row.source, "#808080"
+			if row.source == "mine" then
+				source, color = row.replaces and "mine (custom)" or "mine", "#a6e22e"
+			elseif row.source == "shared" then
+				source, color = "shared: " .. tostring(row.author), "#66d9ef"
+			end
+			fs[#fs + 1] = ("label[6.3,%f;%s]"):format(y + 0.3, core.colorize(color, esc(shorten(source, 16))))
 		end
+		-- a helper script runs in build_script while the skill is loaded: worth knowing for shared skills
+		local description = (row.script and "[script] " or "") .. row.description
 		fs[#fs + 1] = ("label[8.1,%f;%s]"):format(y + 0.3,
-			core.colorize("#b8b8b8", esc(shorten(row.description, 62))))
+			core.colorize("#b8b8b8", esc(shorten(description, 62))))
 		if not row.unavailable then
-			local mine = row.source == "mine"
-			fs[#fs + 1] = ("button[15.1,%f;1.75,0.6;sk_edit_%d;%s]"):format(y, i, mine and "Edit" or "Customize")
-			fs[#fs + 1] = ("tooltip[sk_edit_%d;%s]"):format(i, esc(mine and "Change your skill"
-				or "Make your own copy of this skill: it replaces the original for you only"))
+			local editable = row.source == "mine" or (row.source == "shared" and llm.can_edit_skills(name, "shared"))
+			local tip = row.source == "mine" and "Change your skill"
+				or (editable and "Change this shared skill (for every player)")
+				or "Make your own copy of this skill: it replaces the original for you only"
+			if row.updated then
+				tip = tip .. "\nLast changed " .. os.date("%Y-%m-%d %H:%M", row.updated)
+					.. (row.author and (" by " .. row.author) or "")
+			end
+			fs[#fs + 1] = ("button[15.1,%f;1.75,0.6;sk_edit_%d;%s]"):format(y, i, editable and "Edit" or "Customize")
+			fs[#fs + 1] = ("tooltip[sk_edit_%d;%s]"):format(i, esc(tip))
 		end
 		y = y + SKILL_ROW_H
 	end
@@ -302,7 +314,8 @@ local function skills_formspec(name, s)
 	end
 	local btn_y = INPUT_BOTTOM - INPUT_H_SMALL
 	fs[#fs + 1] = ("button[0.3,%f;2.6,%f;skills_new;New skill]"):format(btn_y, INPUT_H_SMALL)
-	fs[#fs + 1] = "tooltip[skills_new;Write a skill of your own (only you see it)]"
+	fs[#fs + 1] = ("tooltip[skills_new;%s]"):format(esc(llm.can_edit_skills(name, "shared")
+		and "Write a skill for yourself or, shared, for every player" or "Write a skill of your own (only you see it)"))
 	fs[#fs + 1] = ("button[3.1,%f;6,%f;skills_default;Use these off-states for new chats]"):format(btn_y,
 		INPUT_H_SMALL)
 	fs[#fs + 1] = "tooltip[skills_default;New chat tabs start with the skills that are off here turned off]"
@@ -310,8 +323,25 @@ local function skills_formspec(name, s)
 	return table.concat(fs)
 end
 
--- the skill editor (st.edit): a new skill, one of the player's own, or a copy of a global one
+-- the skill editor (st.edit): a new skill, one of the player's own, a shared one, a copy of any skill, or a draft
+-- the model wrote (draft_skill)
 local EDIT_FIELDS = {"name", "description", "keywords", "requires", "body", "script"}
+local SCOPES = {"mine", "shared"}
+
+-- copies the editor fields a form sent into st.edit
+local function read_edit_fields(e, fields)
+	for _, f in ipairs(EDIT_FIELDS) do
+		if fields["edit_" .. f] then e[f] = fields["edit_" .. f] end
+	end
+	local scope = SCOPES[tonumber(fields.edit_scope or "")]
+	if scope then e.scope = scope end
+end
+
+local function new_edit(fields, key, title)
+	local e = fields or {name = "", description = "", keywords = "", requires = "", body = "", script = ""}
+	e.key, e.title, e.scope = key, title, "mine"
+	return e
+end
 
 local function open_editor(name, skill_name)
 	local st = get_state(name)
@@ -322,21 +352,43 @@ local function open_editor(name, skill_name)
 		return
 	end
 	local fields = skill_name and llm.skill_fields(name, skill_name)
-	local edit
+	local skill = skill_name and llm.get_skill(name, skill_name)
+	local e
 	if fields and llm.is_personal_skill(name, skill_name) then
-		edit = fields
-		edit.old_name = skill_name
-		edit.title = "Edit your skill '" .. skill_name .. "'"
+		e = new_edit(fields, skill_name, "Edit your skill '" .. skill_name .. "'")
+		e.old = {scope = "mine", name = skill_name}
+	elseif fields and skill.source == "shared" and llm.can_edit_skills(name, "shared") then
+		e = new_edit(fields, skill_name, ("Edit the shared skill '%s' (last changed by %s)"):format(skill_name,
+			tostring(skill.author)))
+		e.old = {scope = "shared", name = skill_name}
+		e.scope = "shared"
 	elseif fields then
-		edit = fields
-		edit.title = "Customize '" .. skill_name .. "': your copy replaces it for you only"
+		e = new_edit(fields, skill_name, ("Customize '%s' (%s): your copy replaces it"):format(skill_name,
+			skill.source))
 	else
-		edit = {name = skill_name or "", description = "", keywords = "", requires = "", body = "", script = ""}
-		edit.title = "New skill (only you see it)"
+		e = new_edit(nil, skill_name or "", "New skill")
+		e.name = skill_name or ""
 	end
-	edit.key = skill_name or ""
-	st.edit = edit
+	st.edit = e
 	st.view = "skill_edit"
+end
+
+-- the skill draft the model wrote in chat s
+local function open_draft(name, s)
+	local st = get_state(name)
+	if not s.skill_draft then return false end
+	if st.edit and st.edit.draft == s.skill_draft then
+		st.view = "skill_edit"
+		return true
+	end
+	local fields = {}
+	for _, f in ipairs(EDIT_FIELDS) do fields[f] = s.skill_draft[f] or "" end
+	local e = new_edit(fields, "draft:" .. s.uid, "Skill draft from '" .. s.title .. "': check it, then save")
+	e.draft, e.draft_uid = s.skill_draft, s.uid
+	st.edit = e
+	st.skills_uid = st.skills_uid or s.uid
+	st.view = "skill_edit"
+	return true
 end
 
 local function editor_formspec(name)
@@ -347,8 +399,13 @@ local function editor_formspec(name)
 		("size[%f,%f]"):format(W, H),
 		"style[edit_save;bgcolor=#2f6a3c]",
 		"style[edit_delete;bgcolor=#7a2a2a]",
-		("label[0.3,0.5;%s]"):format(esc(e.title)),
+		("label[0.3,0.5;%s]"):format(esc(shorten(e.title, 95))),
 	}
+	if llm.can_edit_skills(name, "shared") then
+		fs[#fs + 1] = ("dropdown[12.1,0.2;5.6,0.6;edit_scope;Only me,Every player (shared);%d;true]"):format(
+			e.scope == "shared" and 2 or 1)
+		fs[#fs + 1] = "tooltip[edit_scope;Who gets the skill when you save it]"
+	end
 	if e.preview then
 		local text, err = llm.preview_skill(e)
 		fs[#fs + 1] = ("label[0.3,1.1;%s]"):format(core.colorize("#9a9a9a",
@@ -364,7 +421,8 @@ local function editor_formspec(name)
 			esc(e.requires))
 		fs[#fs + 1] = ("field[0.3,2.5;17.4,0.7;edit_description;Description (one line: which tasks it is "
 			.. "for; listed to the model);%s]"):format(esc(e.description))
-		fs[#fs + 1] = ("textarea[0.3,3.7;17.4,5.3;edit_body;Instructions (Markdown);%s]"):format(esc(e.body))
+		fs[#fs + 1] = ("textarea[0.3,3.7;17.4,5.3;edit_body;Instructions (Markdown; or paste a whole skill file "
+			.. "and press Read file);%s]"):format(esc(e.body))
 		fs[#fs + 1] = ("textarea[0.3,9.5;17.4,1.9;edit_script;Helper script (optional Lua: global functions "
 			.. "build_script can call while the skill is loaded; '--' lines above a function describe it);%s]")
 			:format(esc(e.script))
@@ -374,16 +432,38 @@ local function editor_formspec(name)
 	end
 	if e.error then
 		fs[#fs + 1] = ("label[0.3,11.75;%s]"):format(core.colorize("#ff5555", esc(shorten(e.error, 150))))
+	elseif e.info then
+		fs[#fs + 1] = ("label[0.3,11.75;%s]"):format(core.colorize("#a6e22e", esc(shorten(e.info, 150))))
 	end
 	local btn_y = INPUT_BOTTOM - INPUT_H_SMALL
 	fs[#fs + 1] = ("button[0.3,%f;2.4,%f;edit_save;Save]"):format(btn_y, INPUT_H_SMALL)
 	fs[#fs + 1] = ("button[2.9,%f;3,%f;edit_preview;%s]"):format(btn_y, INPUT_H_SMALL,
 		e.preview and "Back to editing" or "Preview")
-	if e.old_name then
+	local delete_label, delete_tip
+	if e.draft then
+		delete_label, delete_tip = "Discard draft", "Throw the draft away"
+	elseif e.old and e.old.scope == "shared" then
+		delete_label, delete_tip = "Delete for all", "Delete the shared skill for every player"
+	elseif e.old then
+		delete_label = "Delete"
+		local replaced = llm.replaced_skill(name, e.old.name)
+		delete_tip = replaced and "Delete your copy: the " .. replaced.source .. " skill is used again"
+			or "Delete this skill"
+	end
+	if delete_label then
 		fs[#fs + 1] = ("button[6.1,%f;3.2,%f;edit_delete;%s]"):format(btn_y, INPUT_H_SMALL,
-			e.confirm_delete and "Really delete?" or "Delete")
-		fs[#fs + 1] = ("tooltip[edit_delete;%s]"):format(esc(llm.skills[e.old_name]
-			and "Delete your copy: the original skill is used again" or "Delete this skill"))
+			e.confirm_delete and "Really?" or delete_label)
+		fs[#fs + 1] = ("tooltip[edit_delete;%s]"):format(esc(delete_tip))
+	end
+	if not e.preview then
+		fs[#fs + 1] = ("button[9.5,%f;2.6,%f;edit_import;Read file]"):format(btn_y, INPUT_H_SMALL)
+		fs[#fs + 1] = "tooltip[edit_import;Fill in all fields from a skill file (Markdown with a --- header) "
+			.. "pasted into Instructions]"
+	end
+	if core.check_player_privs(name, {server = true}) then
+		fs[#fs + 1] = ("button[12.3,%f;2.7,%f;edit_export;To world folder]"):format(btn_y, INPUT_H_SMALL)
+		fs[#fs + 1] = "tooltip[edit_export;Write the skill as a file into <world>/llm_skills (read at the next "
+			.. "server start; a shared or personal skill of the same name still comes first)]"
 	end
 	fs[#fs + 1] = ("button[15.2,%f;2.5,%f;edit_cancel;Cancel]"):format(btn_y, INPUT_H_SMALL)
 	return table.concat(fs)
@@ -437,6 +517,11 @@ local function formspec(name)
 	for _ in pairs(s.skills or {}) do loaded = loaded + 1 end
 	fs[#fs + 1] = ("button[7.4,0.35;2,0.7;skills;%s]"):format(loaded > 0 and ("Skills (" .. loaded .. ")") or "Skills")
 	fs[#fs + 1] = "tooltip[skills;Choose which skills (building guides) this chat uses]"
+	if s.skill_draft then
+		fs[#fs + 1] = "style[skill_draft;bgcolor=#1f5a6e]"
+		fs[#fs + 1] = "button[9.5,0.35;1.8,0.7;skill_draft;Skill draft]"
+		fs[#fs + 1] = "tooltip[skill_draft;The assistant wrote a skill draft: check it and save it]"
+	end
 	if s.busy then
 		fs[#fs + 1] = "button[11.4,0.35;2,0.7;stop;Stop]"
 	elseif s.waiting then
@@ -592,9 +677,7 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 		st.open = false
 		if st.view == "skill_edit" and st.edit then
 			-- an unsaved skill stays: /llm skills edit, or the panel, opens it again
-			for _, f in ipairs(EDIT_FIELDS) do
-				if fields["edit_" .. f] then st.edit[f] = fields["edit_" .. f] end
-			end
+			read_edit_fields(st.edit, fields)
 		end
 		st.view = nil -- /llm opens the chat again, not the skills panel
 		return true
@@ -605,35 +688,69 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 
 	if st.view == "skill_edit" and st.edit then
 		local e = st.edit
-		for _, f in ipairs(EDIT_FIELDS) do
-			if fields["edit_" .. f] then e[f] = fields["edit_" .. f] end
-		end
+		read_edit_fields(e, fields)
 		if not fields.edit_delete then e.confirm_delete = nil end
-		if fields.edit_cancel then
+		local back = function(msg)
 			st.edit = nil
 			st.view = "skills"
+			st.skills_msg = msg
+		end
+		if fields.edit_cancel then
+			back(nil)
 		elseif fields.edit_preview then
 			e.preview = not e.preview
-			e.error = nil
+			e.error, e.info = nil, nil
 		elseif fields.edit_save then
-			local skill, err = llm.save_personal_skill(name, e, e.old_name)
+			local skill, err = llm.save_skill(name, e.scope, e, e.old)
 			if skill then
-				st.edit = nil
-				st.view = "skills"
-				st.skills_msg = ("Saved your skill '%s' (version %d). Chats that loaded it get the new text with "
-					.. "their next message."):format(skill.name, skill.version)
+				local ds = e.draft_uid and session.by_uid(name, e.draft_uid)
+				if ds and ds.skill_draft == e.draft then
+					ds.skill_draft = nil
+					session.save(name)
+				end
+				back(("Saved %s '%s' (version %d). Chats that loaded it get the new text with their next "
+					.. "message."):format(skill.source == "shared" and "the shared skill" or "your skill", skill.name,
+					skill.version))
+			else
+				e.error, e.info = err, nil
+			end
+		elseif fields.edit_delete then
+			if not e.confirm_delete then
+				e.confirm_delete = true
+			elseif e.draft then
+				local ds = e.draft_uid and session.by_uid(name, e.draft_uid)
+				if ds and ds.skill_draft == e.draft then
+					ds.skill_draft = nil
+					session.save(name)
+				end
+				back("Discarded the skill draft.")
+			elseif e.old then
+				local ok, err = llm.delete_skill(name, e.old.scope, e.old.name)
+				if ok then
+					local now = llm.get_skill(name, e.old.name)
+					back("Deleted '" .. e.old.name .. "'."
+						.. (now and (" The " .. now.source .. " skill of that name is used again.") or ""))
+				else
+					e.error = err
+				end
+			end
+		elseif fields.edit_import then
+			local def = llm.parse_skill_markdown(e.body or "")
+			if def.description or def.name then
+				for _, f in ipairs(EDIT_FIELDS) do
+					if def[f] then e[f] = f == "body" and def.body:trim() or def[f] end
+				end
+				e.script = def.script or ""
+				e.error, e.info = nil, "Read the skill file: check the fields, then save."
+			else
+				e.error = "Instructions do not start with a skill file header (--- name: ... description: ... ---)."
+			end
+		elseif fields.edit_export then
+			local path, err = llm.export_skill(name, e)
+			if path then
+				e.error, e.info = nil, "Written to " .. path .. " (read at the next server start)."
 			else
 				e.error = err
-			end
-		elseif fields.edit_delete and e.old_name then
-			if e.confirm_delete then
-				llm.delete_personal_skill(name, e.old_name)
-				st.skills_msg = "Deleted your skill '" .. e.old_name .. "'."
-					.. (llm.skills[e.old_name] and " The original is used again." or "")
-				st.edit = nil
-				st.view = "skills"
-			else
-				e.confirm_delete = true
 			end
 		else
 			return true
@@ -701,7 +818,7 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 	-- scrollbar movement: remember position, no redraw
 	if fields.hist and not (fields.send or fields.key_enter_field or fields.rename or fields.clear
 			or fields.close_session or fields.stop or fields.plan_toggle or fields.input_toggle or fields.skills
-			or option) then
+			or fields.skill_draft or option) then
 		local value = tonumber(fields.hist:match(":(%d+)"))
 		local tab = tonumber(fields.tabs)
 		if value and (not tab or tab == pdata.current) then
@@ -744,6 +861,10 @@ core.register_on_player_receive_fields(function(player, formname, fields)
 			s.title = title:sub(1, 40)
 			session.save(name)
 		end
+	elseif fields.skill_draft then
+		st.skills_uid = s.uid
+		st.skills_msg = nil
+		open_draft(name, s)
 	elseif fields.skills then
 		st.view = "skills"
 		st.skills_uid = s.uid
@@ -777,7 +898,8 @@ core.register_on_leaveplayer(function(player)
 end)
 
 core.register_chatcommand("llm", {
-	params = "[message] | skills [load|unload|off|auto <name>] | skills edit [name] | task <instructions>",
+	params = "[message] | skills [load|unload|off|auto <name>] | skills edit [name] | skills draft "
+		.. "| task <instructions>",
 	description = "Open the LLM chat assistant (optionally sending a message); skills: list, load, unload, turn "
 		.. "off or back to auto the skills of the current chat, or write and edit your own; task: start a "
 		.. "background subtask of the current chat in a new tab",
@@ -796,6 +918,14 @@ core.register_chatcommand("llm", {
 		local edit_name = param:match("^skills%s+edit%s+([%w_%-]+)$")
 		if param == "skills" then
 			return true, session.skills_list(name, session.current(name))
+		elseif param == "skills draft" then
+			local s = session.current(name)
+			get_state(name).skills_uid = s.uid
+			if not open_draft(name, s) then
+				return false, "There is no skill draft in '" .. s.title .. "': ask the assistant to write one."
+			end
+			llm.show(name)
+			return true
 		elseif edit_name or param == "skills edit" then
 			local st = get_state(name)
 			st.skills_uid = session.current(name).uid

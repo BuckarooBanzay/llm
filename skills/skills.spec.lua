@@ -134,7 +134,7 @@ mtt.register("skills: personal skills are saved, listed and replace global ones 
 	assert(llm.delete_personal_skill(NAME, "spec_alpha"))
 	assert(llm.get_skill(NAME, "spec_alpha").body == "alpha body")
 	-- stored: a fresh load finds them (storage round trip)
-	assert(llm.storage_load_skills(NAME).spec_renamed.body == "y")
+	assert(llm.storage_load_skills("player:" .. NAME).spec_renamed.body == "y")
 	clear_personal()
 	callback()
 end)
@@ -209,7 +209,7 @@ mtt.register("skills: panel and editor create, customize and delete skills", fun
 	assert(fs and fs:find("Skills of", 1, true) and fs:find("spec_alpha", 1, true), fs)
 	-- a new skill: an error first, then saved
 	fs = click({skills_new = "New skill"})
-	assert(fs:find("New skill (only you see it)", 1, true), fs)
+	assert(fs:find("label[0.3,0.5;New skill]", 1, true), fs)
 	fs = click({edit_save = "Save", edit_name = "spec_mine", edit_description = "", edit_body = "b",
 		edit_keywords = "", edit_requires = "", edit_script = ""})
 	assert(fs:find("description is empty", 1, true), fs)
@@ -233,11 +233,127 @@ mtt.register("skills: panel and editor create, customize and delete skills", fun
 	fs = click({["sk_edit_" .. alpha] = "Edit"})
 	assert(fs:find("Edit your skill 'spec_alpha'", 1, true), fs)
 	fs = click({edit_delete = "Delete"})
-	assert(fs:find("Really delete?", 1, true) and llm.is_personal_skill(NAME, "spec_alpha"))
-	fs = click({edit_delete = "Really delete?"})
-	assert(fs:find("The original is used again", 1, true) and not llm.is_personal_skill(NAME, "spec_alpha"), fs)
+	assert(fs:find("Really?", 1, true) and llm.is_personal_skill(NAME, "spec_alpha"))
+	fs = click({edit_delete = "Really?"})
+	assert(fs:find("The mod skill of that name is used again", 1, true) and not llm.is_personal_skill(NAME, "spec_alpha"), fs)
 	fs = click({skills_back = "Back to chat"})
 	assert(fs:find("Skills", 1, true) and not fs:find("Skills of", 1, true))
 	clear_personal()
+	callback()
+end)
+
+local OTHER = "llm_spec_skills_other"
+
+local function clear_shared()
+	for _, n in ipairs({"spec_shared", "spec_alpha", "spec_moved"}) do
+		if llm.is_shared_skill(n) then assert(llm.delete_skill(NAME, "shared", n)) end
+	end
+end
+
+mtt.register("skills: shared skills need llm_skills, every player gets them, own skills come first",
+		function(callback)
+	setup()
+	clear_personal()
+	core.set_player_privs(NAME, {llm = true, llm_skills = true})
+	core.set_player_privs(OTHER, {llm = true})
+	clear_shared()
+	local fields = {name = "spec_shared", description = "shared one", body = "shared body",
+		script = "function spec_shared_fn() end"}
+	assert(not llm.save_skill(OTHER, "shared", fields), "needs llm_skills")
+	local skill, err = llm.save_skill(NAME, "shared", fields)
+	assert(skill, err)
+	assert(skill.rev == "shared:1" and skill.author == NAME)
+	assert(llm.get_skill(OTHER, "spec_shared").body == "shared body")
+	assert(names(llm.list_skills(OTHER)).spec_shared)
+	-- a shared skill replaces a global one for everybody, a personal one replaces both for its owner
+	assert(llm.save_skill(NAME, "shared", {name = "spec_alpha", description = "shared alpha", body = "sa"}))
+	assert(llm.get_skill(OTHER, "spec_alpha").body == "sa")
+	assert(llm.replaced_skill(OTHER, "spec_alpha").source == "mod")
+	assert(llm.save_skill(OTHER, "mine", {name = "spec_alpha", description = "own alpha", body = "oa"}))
+	assert(llm.get_skill(OTHER, "spec_alpha").body == "oa" and llm.get_skill(NAME, "spec_alpha").body == "sa")
+	assert(llm.replaced_skill(OTHER, "spec_alpha").source == "shared")
+	-- rows: author, helper script
+	local s2 = session.new(OTHER, session.get_pdata(OTHER))
+	for _, row in ipairs(session.skill_rows(OTHER, s2)) do
+		if row.name == "spec_shared" then
+			assert(row.source == "shared" and row.author == NAME and row.script, dump(row))
+		end
+	end
+	assert(session.skills_list(OTHER, s2):find("shared by " .. NAME, 1, true))
+	-- others cannot delete it; moving a personal skill into the shared ones removes the personal one
+	assert(not llm.delete_skill(OTHER, "shared", "spec_shared"))
+	assert(llm.save_skill(NAME, "mine", {name = "spec_moved", description = "m", body = "m"}))
+	local moved = llm.save_skill(NAME, "shared", {name = "spec_moved", description = "m", body = "m2"},
+		{scope = "mine", name = "spec_moved"})
+	assert(moved and moved.version == 2 and not llm.is_personal_skill(NAME, "spec_moved")
+		and llm.is_shared_skill("spec_moved"))
+	assert(not llm.save_skill(NAME, "shared", {name = "spec_moved", description = "x", body = "x"}), "name taken")
+	llm.delete_skill(OTHER, "mine", "spec_alpha")
+	clear_shared()
+	clear_personal()
+	callback()
+end)
+
+mtt.register("skills: draft_skill keeps a draft for the player, the editor saves it", function(callback)
+	local s = setup()
+	clear_personal()
+	core.set_player_privs(NAME, {llm = true})
+	assert(llm.tool_usable(NAME, "draft_skill", s))
+	assert(not llm.tool_usable(NAME, "draft_skill", {task = {}}), "not in subtasks")
+	local ok = pcall(llm.tools.draft_skill.func, NAME, {name = "bad name", description = "d", body = "b"},
+		{session = s})
+	assert(not ok and not s.skill_draft)
+	local res = llm.tools.draft_skill.func(NAME, {name = "spec_drafted", description = "drafted",
+		keywords = "draftword", body = "draft body"}, {session = s})
+	assert(res:find("Skill draft", 1, true) and s.skill_draft.name == "spec_drafted")
+	assert(not llm.get_skill(NAME, "spec_drafted"), "nothing saved yet")
+	local pdata = session.get_pdata(NAME)
+	pdata.current = table.indexof(pdata.sessions, s)
+	local fs = click({})
+	assert(fs:find("skill_draft;Skill draft", 1, true), fs)
+	fs = click({skill_draft = "Skill draft"})
+	assert(fs:find("draft body", 1, true) and fs:find("Discard draft", 1, true), fs)
+	fs = click({edit_save = "Save"})
+	assert(fs:find("Saved your skill 'spec_drafted'", 1, true), fs)
+	assert(llm.get_skill(NAME, "spec_drafted").body == "draft body" and not s.skill_draft)
+	llm.delete_personal_skill(NAME, "spec_drafted")
+	click({skills_back = "Back to chat"})
+	callback()
+end)
+
+mtt.register("skills: Markdown round trip, import in the editor and export to the world folder",
+		function(callback)
+	setup()
+	clear_personal()
+	local skill = assert(llm.save_personal_skill(NAME, {name = "spec_md", description = "md skill",
+		keywords = "a, b", requires = "default", body = "## Plan\n- x", script = "-- doc\nfunction spec_md_fn(p) end"}))
+	local md = llm.skill_markdown(skill)
+	local def = llm.parse_skill_markdown(md)
+	assert(def.name == "spec_md" and def.description == "md skill" and def.keywords == "a, b"
+		and def.requires == "default" and def.body:trim() == "## Plan\n- x"
+		and def.script == "-- doc\nfunction spec_md_fn(p) end", md)
+	llm.delete_personal_skill(NAME, "spec_md")
+	-- import: a file pasted into the instructions fills in every field
+	core.set_player_privs(NAME, {llm = true})
+	click({skills = "Skills"})
+	click({skills_new = "New skill"})
+	local fs = click({edit_import = "Read file", edit_name = "", edit_description = "", edit_keywords = "",
+		edit_requires = "", edit_body = md, edit_script = ""})
+	assert(fs:find("edit_name;Name;spec_md]", 1, true) and fs:find("Read the skill file", 1, true), fs)
+	assert(not fs:find("edit_export", 1, true), "export needs the server privilege")
+	assert(not llm.export_skill(NAME, {name = "spec_md", description = "d", body = "b"}))
+	-- export
+	core.set_player_privs(NAME, {llm = true, server = true})
+	fs = click({edit_export = "To world folder"})
+	local path = core.get_worldpath() .. "/llm_skills/spec_md.md"
+	assert(fs:find("Written to", 1, true), fs)
+	local f = assert(io.open(path, "r"))
+	local written = f:read("*a")
+	f:close()
+	os.remove(path)
+	assert(llm.parse_skill_markdown(written).script == def.script, written)
+	click({edit_cancel = "Cancel"})
+	click({skills_back = "Back to chat"})
+	core.set_player_privs(NAME, {llm = true})
 	callback()
 end)

@@ -1038,15 +1038,17 @@ end
 
 -- the skills shown for a chat: the available ones in registration order, then loaded or turned off ones that are
 -- no longer available (with unavailable = true). List of {name =, description =, state =, unavailable =,
--- source = "built-in" | "world" | "mod" | "mine", replaces = source of the global skill a personal one replaces}
+-- source = "built-in" | "world" | "mod" | "shared" | "mine", replaces = source of the skill a shared or personal
+-- one replaces, author =, updated = (shared and personal skills), script = true when it has a helper script}
 function session.skill_rows(playername, s)
 	local rows, listed = {}, {}
 	for _, skill in ipairs(llm.list_skills(playername)) do
 		listed[skill.name] = true
-		local global = llm.skills[skill.name]
+		local replaced = llm.replaced_skill(playername, skill.name)
 		rows[#rows + 1] = {name = skill.name, description = skill.description,
 			state = session.skill_state(s, skill.name), source = skill.source,
-			replaces = skill.source == "mine" and global and global.source or nil}
+			replaces = replaced and replaced.source or nil, author = skill.author, updated = skill.updated,
+			script = skill.script ~= nil}
 	end
 	local extra = {}
 	for name in pairs(s.skills or {}) do extra[name] = true end
@@ -1071,12 +1073,15 @@ function session.skills_list(playername, s)
 	for _, row in ipairs(session.skill_rows(playername, s)) do
 		local label = labels[row.state]
 		if row.state == "on" and not (s.skills or {})[row.name] then label = " [next message]" end
-		if row.source == "mine" then label = label .. (row.replaces and " (yours, replaces " .. row.replaces .. ")"
-			or " (yours)") end
+		if row.source == "mine" or row.source == "shared" then
+			local who = row.source == "mine" and "yours" or ("shared by " .. tostring(row.author))
+			label = label .. " (" .. who .. (row.replaces and (", replaces " .. row.replaces) or "") .. ")"
+		end
+		if row.script then label = label .. " [helper script]" end
 		L[#L + 1] = "  " .. row.name .. label .. ": " .. row.description
 	end
 	if #L == 1 then L[#L + 1] = "  (none)" end
-	L[#L + 1] = "/llm skills load|unload|off|auto <name> | /llm skills edit [name]"
+	L[#L + 1] = "/llm skills load|unload|off|auto <name> | /llm skills edit [name] | /llm skills draft"
 	return table.concat(L, "\n")
 end
 
